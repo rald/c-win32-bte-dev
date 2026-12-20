@@ -45,6 +45,55 @@ static void apply_tab_stops(HWND hwndEdit, int tabSize) {
     InvalidateRect(hwndEdit, NULL, TRUE);
 }
 
+static WNDPROC g_orig_status_proc = NULL;
+
+static LRESULT CALLBACK bte_status_subclass_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (msg == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(hwnd, &ps);
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        HBRUSH hBg = CreateSolidBrush(RGB(37, 37, 38));
+        FillRect(hdc, &rc, hBg);
+        DeleteObject(hBg);
+
+        HPEN hPen = CreatePen(PS_SOLID, 1, RGB(60, 60, 60));
+        HPEN hOldPen = (HPEN)SelectObject(hdc, hPen);
+        MoveToEx(hdc, 0, 0, NULL);
+        LineTo(hdc, rc.right, 0);
+        SelectObject(hdc, hOldPen);
+        DeleteObject(hPen);
+
+        char buf[128] = "";
+        SendMessageA(hwnd, SB_GETTEXTA, 0, (LPARAM)buf);
+        HFONT hFont = (HFONT)SendMessage(hwnd, WM_GETFONT, 0, 0);
+        HFONT hOldFont = hFont ? (HFONT)SelectObject(hdc, hFont) : NULL;
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, RGB(225, 225, 225));
+        RECT tr = rc;
+        tr.left += 8;
+        tr.right -= 18;
+        DrawTextA(hdc, buf, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        if (hOldFont) SelectObject(hdc, hOldFont);
+
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    if (msg == WM_ERASEBKGND) {
+        HDC hdc = (HDC)wParam;
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        HBRUSH hBg = CreateSolidBrush(RGB(37, 37, 38));
+        FillRect(hdc, &rc, hBg);
+        DeleteObject(hBg);
+        return 1;
+    }
+    if (g_orig_status_proc) {
+        return CallWindowProcA(g_orig_status_proc, hwnd, msg, wParam, lParam);
+    }
+    return DefWindowProcA(hwnd, msg, wParam, lParam);
+}
+
 static LRESULT CALLBACK bte_edit_subclass_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     BteEditorView *self = (BteEditorView *)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
     if (msg == WM_GETDLGCODE) {
@@ -134,9 +183,30 @@ static HWND recreate_richedit(BteEditorView *self, bool wordWrap) {
     );
 
     if (newEdit) {
+        COLORREF darkBg = RGB(30, 30, 30);
+        COLORREF darkFg = RGB(212, 212, 212);
+        SendMessage(newEdit, EM_SETBKGNDCOLOR, 0, (LPARAM)darkBg);
+        CHARFORMATA cf;
+        memset(&cf, 0, sizeof(cf));
+        cf.cbSize = sizeof(cf);
+        cf.dwMask = CFM_COLOR;
+        cf.crTextColor = darkFg;
         if (self->hFont) {
+            LOGFONTA lf;
+            if (GetObjectA(self->hFont, sizeof(lf), &lf) == sizeof(lf)) {
+                cf.dwMask |= CFM_FACE | CFM_SIZE;
+                strncpy(cf.szFaceName, lf.lfFaceName, LF_FACESIZE - 1);
+                cf.szFaceName[LF_FACESIZE - 1] = '\0';
+                HDC hdc = GetDC(newEdit);
+                int dpiY = hdc ? GetDeviceCaps(hdc, LOGPIXELSY) : 96;
+                if (hdc) ReleaseDC(newEdit, hdc);
+                int pt = (abs(lf.lfHeight) * 72) / (dpiY > 0 ? dpiY : 96);
+                if (pt < 6) pt = 9;
+                cf.yHeight = pt * 20;
+            }
             SendMessage(newEdit, WM_SETFONT, (WPARAM)self->hFont, TRUE);
         }
+        SendMessageA(newEdit, EM_SETCHARFORMAT, SCF_ALL, (LPARAM)&cf);
         if (oldEdit) {
             int len = GetWindowTextLengthA(oldEdit);
             char *buf = (char *)malloc((size_t)len + 1);
@@ -169,7 +239,7 @@ static bool view_create(BteEditorView *self, HINSTANCE hInstance, void *controll
     wc.lpfnWndProc = Bte_MainWndProc;
     wc.hInstance = hInstance;
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
-    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    wc.hbrBackground = CreateSolidBrush(RGB(30, 30, 30));
     wc.lpszClassName = "BteEditorWndClass";
     wc.lpszMenuName = MAKEINTRESOURCEA(IDR_MAINMENU);
     RegisterClassExA(&wc);
@@ -198,6 +268,32 @@ static bool view_create(BteEditorView *self, HINSTANCE hInstance, void *controll
         WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP,
         0, 0, 0, 0, self->hwndMain, (HMENU)2, hInstance, NULL
     );
+    if (self->hwndStatus) {
+        SendMessage(self->hwndStatus, SB_SETBKCOLOR, 0, (LPARAM)RGB(37, 37, 38));
+        if (self->hFont) {
+            SendMessage(self->hwndStatus, WM_SETFONT, (WPARAM)self->hFont, TRUE);
+        }
+        SetWindowLongPtrA(self->hwndStatus, GWLP_USERDATA, (LONG_PTR)self);
+        g_orig_status_proc = (WNDPROC)SetWindowLongPtrA(self->hwndStatus, GWLP_WNDPROC, (LONG_PTR)bte_status_subclass_proc);
+    }
+
+    /* Enable Windows dark title bar (DWMWA_USE_IMMERSIVE_DARK_MODE) when supported */
+    {
+        HMODULE hDwm = LoadLibraryA("dwmapi.dll");
+        if (hDwm) {
+            typedef HRESULT (WINAPI *PFN_DwmSetWindowAttribute)(HWND, DWORD, LPCVOID, DWORD);
+            PFN_DwmSetWindowAttribute pDwmSetWindowAttribute =
+                (PFN_DwmSetWindowAttribute)GetProcAddress(hDwm, "DwmSetWindowAttribute");
+            if (pDwmSetWindowAttribute) {
+                BOOL dark = TRUE;
+                /* 20 = DWMWA_USE_IMMERSIVE_DARK_MODE (Win10 2004+ / Win11), 19 = pre-20H1 fallback */
+                if (FAILED(pDwmSetWindowAttribute(self->hwndMain, 20, &dark, sizeof(dark)))) {
+                    pDwmSetWindowAttribute(self->hwndMain, 19, &dark, sizeof(dark));
+                }
+            }
+            FreeLibrary(hDwm);
+        }
+    }
 
     recreate_richedit(self, true);
     apply_tab_stops(self->hwndEdit, 4);
@@ -250,6 +346,7 @@ static void view_update_status(BteEditorView *self) {
     const char *mode = self->overwriteMode ? "OVR" : "INS";
     snprintf(buf, sizeof(buf), "  Ln %ld, Col %ld    %s", line + 1, col + 1, mode);
     SendMessageA(self->hwndStatus, SB_SETTEXTA, 0, (LPARAM)buf);
+    InvalidateRect(self->hwndStatus, NULL, TRUE);
 }
 
 static void view_apply_settings(BteEditorView *self, const BteSettings *settings) {

@@ -130,12 +130,12 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
 
     SendMessage(hwndEdit, WM_SETREDRAW, FALSE, 0);
 
-    const COLORREF colDefault = RGB(30, 30, 30);
-    const COLORREF colComment = RGB(0, 128, 0);
-    const COLORREF colString  = RGB(163, 21, 21);
-    const COLORREF colNumber  = RGB(9, 134, 88);
-    const COLORREF colKeyword = RGB(0, 0, 205);
-    const COLORREF colPreproc = RGB(128, 100, 40);
+    const COLORREF colDefault = RGB(212, 212, 212);
+    const COLORREF colComment = RGB(106, 153, 85);
+    const COLORREF colString  = RGB(206, 145, 120);
+    const COLORREF colNumber  = RGB(181, 206, 168);
+    const COLORREF colKeyword = RGB(86, 156, 214);
+    const COLORREF colPreproc = RGB(197, 134, 192);
 
     apply_color_range(hwndEdit, 0, cpMap[got], colDefault, hFont);
 
