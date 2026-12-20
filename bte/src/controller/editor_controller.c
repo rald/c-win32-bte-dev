@@ -46,6 +46,11 @@ static void cmd_file_open(BteEditorController *self) {
             self->model->vptr->setDirty(self->model, false);
             self->view->vptr->updateTitle(self->view, path, false);
             self->view->vptr->updateStatus(self->view);
+            HWND edit = self->view->vptr->getRichEdit(self->view);
+            if (edit && IsWindow(edit)) {
+                SetFocus(edit);
+                SendMessage(edit, EM_SCROLLCARET, 0, 0);
+            }
         }
     }
 }
@@ -170,6 +175,12 @@ static void ctrl_open_from_cmdline(BteEditorController *self, const char *cmdLin
 
     if (line > 0) {
         self->view->vptr->goToLineCol(self->view, line, col > 0 ? col : 1);
+    } else {
+        HWND edit = self->view->vptr->getRichEdit(self->view);
+        if (edit && IsWindow(edit)) {
+            SetFocus(edit);
+            SendMessage(edit, EM_SCROLLCARET, 0, 0);
+        }
     }
     self->view->vptr->updateStatus(self->view);
 }

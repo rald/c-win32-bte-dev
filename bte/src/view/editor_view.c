@@ -280,6 +280,10 @@ static bool view_load_file(BteEditorView *self, const char *path) {
     SendMessage(self->hwndEdit, EM_STREAMIN, SF_TEXT, (LPARAM)&es);
     CloseHandle(hFile);
     SendMessage(self->hwndEdit, EM_SETMODIFY, FALSE, 0);
+    if (ctx.ok && self->hwndEdit) {
+        SetFocus(self->hwndEdit);
+        SendMessage(self->hwndEdit, EM_SCROLLCARET, 0, 0);
+    }
     return ctx.ok != FALSE;
 }
 
