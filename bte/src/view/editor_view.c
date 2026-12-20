@@ -72,6 +72,14 @@ static LRESULT CALLBACK bte_edit_subclass_proc(HWND hwnd, UINT msg, WPARAM wPara
             return 0;
         }
     }
+    if (msg == WM_KEYUP && wParam == VK_TAB && self) {
+        BOOL shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        CHARRANGE cr;
+        SendMessage(hwnd, EM_EXGETSEL, 0, (LPARAM)&cr);
+        if (shift || cr.cpMax > cr.cpMin) {
+            return 0;
+        }
+    }
     if (msg == WM_CHAR && wParam == '\t' && self && self->hwndMain) {
         BOOL shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
         CHARRANGE cr;
@@ -396,8 +404,11 @@ static void view_unindent_selection(BteEditorView *self, const BteSettings *sett
         }
     }
 
+    long startLineIdx = (long)SendMessage(self->hwndEdit, EM_LINEINDEX, startLine, 0);
+    if (startLineIdx < 0) startLineIdx = 0;
     long newMin = cr.cpMin - firstLineRemoved;
     long newMax = cr.cpMax - totalRemoved;
+    if (newMin < startLineIdx) newMin = startLineIdx;
     if (newMin < 0) newMin = 0;
     if (newMax < newMin) newMax = newMin;
     CHARRANGE sel = hasSelection ? (CHARRANGE){ newMin, newMax } : (CHARRANGE){ newMin, newMin };
