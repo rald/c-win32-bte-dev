@@ -1,0 +1,107 @@
+#include <windows.h>
+#include "resource.h"
+
+IDR_MAINMENU MENU
+BEGIN
+    POPUP "&File"
+    BEGIN
+        MENUITEM "&New\tCtrl+N",              IDM_FILE_NEW
+        MENUITEM "&Open...\tCtrl+O",           IDM_FILE_OPEN
+        MENUITEM "&Save\tCtrl+S",              IDM_FILE_SAVE
+        MENUITEM "Save &As...",                 IDM_FILE_SAVEAS
+        MENUITEM SEPARATOR
+        MENUITEM "E&xit\tAlt+F4",              IDM_FILE_EXIT
+    END
+    POPUP "&Edit"
+    BEGIN
+        MENUITEM "&Undo\tCtrl+Z",              IDM_EDIT_UNDO
+        MENUITEM "&Redo\tCtrl+Y",              IDM_EDIT_REDO
+        MENUITEM SEPARATOR
+        MENUITEM "Cu&t\tCtrl+X",               IDM_EDIT_CUT
+        MENUITEM "&Copy\tCtrl+C",              IDM_EDIT_COPY
+        MENUITEM "&Paste\tCtrl+V",             IDM_EDIT_PASTE
+        MENUITEM "Select &All\tCtrl+A",        IDM_EDIT_SELECTALL
+        MENUITEM SEPARATOR
+        MENUITEM "&Find...\tCtrl+F",           IDM_EDIT_FIND
+        MENUITEM "&Replace...\tCtrl+H",        IDM_EDIT_REPLACE
+        MENUITEM SEPARATOR
+        MENUITEM "&Go To Line:Column...\tCtrl+G", IDM_EDIT_GOTO
+        MENUITEM SEPARATOR
+        MENUITEM "&Indent Selection\tTab",     IDM_EDIT_INDENT
+        MENUITEM "&Unindent Selection\tShift+Tab", IDM_EDIT_UNINDENT
+        MENUITEM SEPARATOR
+        MENUITEM "&Tabs to Spaces",               IDM_EDIT_TABS_TO_SPACES
+        MENUITEM "&Spaces to Tabs",               IDM_EDIT_SPACES_TO_TABS
+    END
+    POPUP "&Settings"
+    BEGIN
+        MENUITEM "&Status Bar",                 IDM_SETTINGS_STATUSBAR, CHECKED
+        MENUITEM "&Word Wrap",                  IDM_SETTINGS_WORDWRAP, CHECKED
+        MENUITEM "Insert &Tabs as Spaces",      IDM_SETTINGS_TABSTOSPACES
+        POPUP "Tab &Size"
+        BEGIN
+            MENUITEM "&2",                      IDM_SETTINGS_TABSIZE_2
+            MENUITEM "&4",                      IDM_SETTINGS_TABSIZE_4, CHECKED
+            MENUITEM "&8",                      IDM_SETTINGS_TABSIZE_8
+        END
+    END
+END
+
+IDR_ACCEL ACCELERATORS
+BEGIN
+    "N", IDM_FILE_NEW,          VIRTKEY, CONTROL
+    "O", IDM_FILE_OPEN,         VIRTKEY, CONTROL
+    "S", IDM_FILE_SAVE,         VIRTKEY, CONTROL
+    "Z", IDM_EDIT_UNDO,         VIRTKEY, CONTROL
+    "Y", IDM_EDIT_REDO,         VIRTKEY, CONTROL
+    "X", IDM_EDIT_CUT,          VIRTKEY, CONTROL
+    "C", IDM_EDIT_COPY,         VIRTKEY, CONTROL
+    "V", IDM_EDIT_PASTE,        VIRTKEY, CONTROL
+    "A", IDM_EDIT_SELECTALL,    VIRTKEY, CONTROL
+    "F", IDM_EDIT_FIND,         VIRTKEY, CONTROL
+    "H", IDM_EDIT_REPLACE,      VIRTKEY, CONTROL
+    "G", IDM_EDIT_GOTO,         VIRTKEY, CONTROL
+    VK_TAB, IDM_EDIT_INDENT,    VIRTKEY
+    VK_TAB, IDM_EDIT_UNINDENT,  VIRTKEY, SHIFT
+END
+
+IDD_FIND DIALOGEX 0, 0, 240, 74
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Find"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "Find what:", -1, 8, 10, 48, 10
+    EDITTEXT        IDC_FIND_TEXT, 60, 8, 114, 14, ES_AUTOHSCROLL
+    AUTOCHECKBOX    "Match case", IDC_FIND_MATCHCASE, 60, 28, 80, 12
+    DEFPUSHBUTTON   "Find Next", IDC_FIND_NEXT, 180, 8, 52, 14
+    PUSHBUTTON      "Find Prev", IDC_FIND_PREV, 180, 26, 52, 14
+    PUSHBUTTON      "Close", IDCANCEL, 180, 44, 52, 14
+END
+
+IDD_REPLACE DIALOGEX 0, 0, 256, 94
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Replace"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "Find what:", -1, 8, 10, 52, 10
+    EDITTEXT        IDC_REPLACE_FIND, 64, 8, 124, 14, ES_AUTOHSCROLL
+    LTEXT           "Replace with:", -1, 8, 28, 52, 10
+    EDITTEXT        IDC_REPLACE_WITH, 64, 26, 124, 14, ES_AUTOHSCROLL
+    AUTOCHECKBOX    "Match case", IDC_REPLACE_MATCHCASE, 64, 46, 80, 12
+    DEFPUSHBUTTON   "Find Next", IDC_REPLACE_NEXT, 194, 8, 54, 14
+    PUSHBUTTON      "Find Prev", IDC_REPLACE_PREV, 194, 26, 54, 14
+    PUSHBUTTON      "Replace", IDC_REPLACE_ONE, 194, 44, 54, 14
+    PUSHBUTTON      "Replace All", IDC_REPLACE_ALL, 194, 62, 54, 14
+    PUSHBUTTON      "Close", IDCANCEL, 194, 78, 54, 12
+END
+
+IDD_GOTO DIALOGEX 0, 0, 188, 62
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Go To Line:Column"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "Line[:Col]:", -1, 8, 12, 42, 10
+    EDITTEXT        IDC_GOTO_INPUT, 54, 10, 70, 14, ES_AUTOHSCROLL
+    DEFPUSHBUTTON   "Go To", IDOK, 130, 10, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 130, 28, 50, 14
+END

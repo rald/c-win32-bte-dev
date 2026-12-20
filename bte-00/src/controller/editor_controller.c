@@ -1,0 +1,324 @@
+#include "editor_controller.h"
+#include "../resource.h"
+#include <commdlg.h>
+#include <richedit.h>
+#include <stdio.h>
+
+static bool confirm_discard_changes(BteEditorController *self) {
+    bool dirty = self->model->vptr->isDirty(self->model) || self->view->vptr->isModified(self->view);
+    if (!dirty) return true;
+    int res = MessageBoxA(
+        self->view->vptr->getMainWnd(self->view),
+        "Save changes to the current document?",
+        "BTE Text Editor",
+        MB_YESNOCANCEL | MB_ICONQUESTION
+    );
+    if (res == IDCANCEL) return false;
+    if (res == IDYES) {
+        SendMessage(self->view->vptr->getMainWnd(self->view), WM_COMMAND, IDM_FILE_SAVE, 0);
+        return !(self->model->vptr->isDirty(self->model) || self->view->vptr->isModified(self->view));
+    }
+    return true;
+}
+
+static void cmd_file_new(BteEditorController *self) {
+    if (!confirm_discard_changes(self)) return;
+    self->model->vptr->reset(self->model);
+    self->view->vptr->setText(self->view, "");
+    self->view->vptr->updateTitle(self->view, NULL, false);
+    self->view->vptr->updateStatus(self->view);
+}
+
+static void cmd_file_open(BteEditorController *self) {
+    if (!confirm_discard_changes(self)) return;
+    char path[MAX_PATH] = "";
+    OPENFILENAMEA ofn;
+    memset(&ofn, 0, sizeof(ofn));
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = self->view->vptr->getMainWnd(self->view);
+    ofn.lpstrFilter = "Text Files (*.txt)\0*.txt\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = path;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    if (GetOpenFileNameA(&ofn)) {
+        if (self->view->vptr->loadFile(self->view, path)) {
+            self->model->vptr->setPath(self->model, path);
+            self->model->vptr->setDirty(self->model, false);
+            self->view->vptr->updateTitle(self->view, path, false);
+            self->view->vptr->updateStatus(self->view);
+        }
+    }
+}
+
+static bool cmd_file_save_as(BteEditorController *self) {
+    char path[MAX_PATH] = "";
+    strncpy(path, self->model->vptr->getPath(self->model), MAX_PATH - 1);
+    OPENFILENAMEA ofn;
+    memset(&ofn, 0, sizeof(ofn));
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = self->view->vptr->getMainWnd(self->view);
+    ofn.lpstrFilter = "Text Files (*.txt)\0*.txt\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = path;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_OVERWRITEPROMPT;
+    ofn.lpstrDefExt = "txt";
+    if (!GetSaveFileNameA(&ofn)) return false;
+    if (self->view->vptr->saveFile(self->view, path)) {
+        self->model->vptr->setPath(self->model, path);
+        self->model->vptr->setDirty(self->model, false);
+        self->view->vptr->updateTitle(self->view, path, false);
+        return true;
+    }
+    return false;
+}
+
+static void cmd_file_save(BteEditorController *self) {
+    const char *path = self->model->vptr->getPath(self->model);
+    if (!path || path[0] == '\0') {
+        cmd_file_save_as(self);
+        return;
+    }
+    if (self->view->vptr->saveFile(self->view, path)) {
+        self->model->vptr->setDirty(self->model, false);
+        self->view->vptr->updateTitle(self->view, path, false);
+    }
+}
+
+static bool ctrl_init(BteEditorController *self, HINSTANCE hInstance) {
+    self->hInstance = hInstance;
+    self->hAccel = LoadAcceleratorsA(hInstance, MAKEINTRESOURCEA(IDR_ACCEL));
+    self->model = bte_document_model_new();
+    self->view = bte_editor_view_new();
+    if (!self->model || !self->view) return false;
+    if (!self->view->vptr->create(self->view, hInstance, self)) return false;
+    self->view->vptr->applySettings(self->view, self->model->vptr->getSettings(self->model));
+    self->view->vptr->updateTitle(self->view, NULL, false);
+    self->view->vptr->updateStatus(self->view);
+    return true;
+}
+
+static void parse_cmdline_target(const char *cmdLine, char *outPath, size_t pathCap, int *outLine, int *outCol) {
+    outPath[0] = '\0';
+    *outLine = 0;
+    *outCol = 0;
+    if (!cmdLine) return;
+
+    const char *p = cmdLine;
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p == '\0') return;
+
+    char token[MAX_PATH * 2];
+    size_t ti = 0;
+    if (*p == '"') {
+        p++;
+        while (*p && *p != '"' && ti + 1 < sizeof(token)) {
+            token[ti++] = *p++;
+        }
+        if (*p == '"') p++;
+    } else {
+        while (*p && *p != ' ' && *p != '\t' && ti + 1 < sizeof(token)) {
+            token[ti++] = *p++;
+        }
+    }
+    token[ti] = '\0';
+
+    /* Optional trailing :line[:col] on the path token */
+    char *colon1 = strrchr(token, ':');
+    if (colon1 && colon1 > token + 1) {
+        char *endp = NULL;
+        long val = strtol(colon1 + 1, &endp, 10);
+        if (endp && *endp == '\0' && val > 0) {
+            *outLine = (int)val;
+            *colon1 = '\0';
+        }
+    }
+
+    strncpy(outPath, token, pathCap - 1);
+    outPath[pathCap - 1] = '\0';
+
+    /* Optional separate +line or line:col argument */
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p != '\0') {
+        int line = 0, col = 0;
+        if (*p == '+') {
+            if (sscanf(p + 1, "%d:%d", &line, &col) >= 1 && line > 0) {
+                *outLine = line;
+                if (col > 0) *outCol = col;
+            }
+        } else if (sscanf(p, "%d:%d", &line, &col) >= 1 && line > 0) {
+            *outLine = line;
+            if (col > 0) *outCol = col;
+        }
+    }
+}
+
+static void ctrl_open_from_cmdline(BteEditorController *self, const char *cmdLine) {
+    if (!self || !self->view || !self->model) return;
+    char path[MAX_PATH];
+    int line = 0, col = 0;
+    parse_cmdline_target(cmdLine, path, sizeof(path), &line, &col);
+    if (path[0] == '\0') return;
+
+    if (self->view->vptr->loadFile(self->view, path)) {
+        self->model->vptr->setPath(self->model, path);
+        self->model->vptr->setDirty(self->model, false);
+        self->view->vptr->updateTitle(self->view, path, false);
+    } else {
+        self->model->vptr->setPath(self->model, path);
+        self->view->vptr->updateTitle(self->view, path, false);
+    }
+
+    if (line > 0) {
+        self->view->vptr->goToLineCol(self->view, line, col > 0 ? col : 1);
+    }
+    self->view->vptr->updateStatus(self->view);
+}
+
+static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    HWND edit = self->view ? self->view->vptr->getRichEdit(self->view) : NULL;
+    BteSettings *settings = self->model ? self->model->vptr->getSettings(self->model) : NULL;
+
+    switch (msg) {
+        case WM_SIZE:
+            if (self->view) self->view->vptr->layout(self->view);
+            return 0;
+
+        case WM_APP + 100: {
+            HWND targetEdit = (HWND)lParam;
+            if (!targetEdit && self->view) targetEdit = self->view->vptr->getRichEdit(self->view);
+            if (targetEdit && IsWindow(targetEdit)) {
+                SetFocus(targetEdit);
+                SendMessage(targetEdit, EM_SCROLLCARET, 0, 0);
+            }
+            return 0;
+        }
+
+        case WM_NOTIFY: {
+            NMHDR *nm = (NMHDR *)lParam;
+            if (nm && nm->code == EN_SELCHANGE) {
+                self->view->vptr->updateStatus(self->view);
+            }
+            break;
+        }
+
+        case WM_COMMAND: {
+            WORD id = LOWORD(wParam);
+            switch (id) {
+                case IDM_FILE_NEW:     cmd_file_new(self); return 0;
+                case IDM_FILE_OPEN:    cmd_file_open(self); return 0;
+                case IDM_FILE_SAVE:    cmd_file_save(self); return 0;
+                case IDM_FILE_SAVEAS:  cmd_file_save_as(self); return 0;
+                case IDM_FILE_EXIT:    PostMessage(hwnd, WM_CLOSE, 0, 0); return 0;
+
+                case IDM_EDIT_UNDO:      SendMessage(edit, EM_UNDO, 0, 0); return 0;
+                case IDM_EDIT_REDO:      SendMessage(edit, EM_REDO, 0, 0); return 0;
+                case IDM_EDIT_CUT:       SendMessage(edit, WM_CUT, 0, 0); return 0;
+                case IDM_EDIT_COPY:      SendMessage(edit, WM_COPY, 0, 0); return 0;
+                case IDM_EDIT_PASTE:     SendMessage(edit, WM_PASTE, 0, 0); return 0;
+                case IDM_EDIT_SELECTALL: SendMessage(edit, EM_SETSEL, 0, -1); return 0;
+
+                case IDM_EDIT_FIND:
+                    self->view->vptr->showFindDialog(self->view, self->model);
+                    return 0;
+                case IDM_EDIT_REPLACE:
+                    self->view->vptr->showReplaceDialog(self->view, self->model);
+                    return 0;
+                case IDM_EDIT_GOTO:
+                    self->view->vptr->showGoToDialog(self->view);
+                    return 0;
+                case IDM_EDIT_FINDNEXT:
+                    self->view->vptr->findNext(self->view, self->model->findText, self->model->matchCase, false);
+                    return 0;
+                case IDM_EDIT_FINDPREV:
+                    self->view->vptr->findNext(self->view, self->model->findText, self->model->matchCase, true);
+                    return 0;
+                case IDM_EDIT_REPLACEALL: {
+                    int n = self->view->vptr->replaceAll(self->view, self->model->findText, self->model->replaceText, self->model->matchCase);
+                    char buf[128];
+                    snprintf(buf, sizeof(buf), "Replaced %d occurrence(s).", n);
+                    MessageBoxA(hwnd, buf, "Replace All", MB_OK | MB_ICONINFORMATION);
+                    return 0;
+                }
+                case IDM_EDIT_INDENT:
+                    self->view->vptr->indentSelection(self->view, settings);
+                    return 0;
+                case IDM_EDIT_UNINDENT:
+                    self->view->vptr->unindentSelection(self->view, settings);
+                    return 0;
+                case IDM_EDIT_TABS_TO_SPACES:
+                    self->view->vptr->tabsToSpaces(self->view, settings);
+                    return 0;
+                case IDM_EDIT_SPACES_TO_TABS:
+                    self->view->vptr->spacesToTabs(self->view, settings);
+                    return 0;
+
+                case IDM_SETTINGS_STATUSBAR:
+                    settings->statusBar = !settings->statusBar;
+                    self->view->vptr->applySettings(self->view, settings);
+                    return 0;
+                case IDM_SETTINGS_WORDWRAP:
+                    settings->wordWrap = !settings->wordWrap;
+                    self->view->vptr->applySettings(self->view, settings);
+                    return 0;
+                case IDM_SETTINGS_TABSTOSPACES:
+                    settings->insertTabsAsSpaces = !settings->insertTabsAsSpaces;
+                    self->view->vptr->syncMenuChecks(self->view, settings);
+                    return 0;
+                case IDM_SETTINGS_TABSIZE_2:
+                    settings->tabSize = 2;
+                    self->view->vptr->applySettings(self->view, settings);
+                    return 0;
+                case IDM_SETTINGS_TABSIZE_4:
+                    settings->tabSize = 4;
+                    self->view->vptr->applySettings(self->view, settings);
+                    return 0;
+                case IDM_SETTINGS_TABSIZE_8:
+                    settings->tabSize = 8;
+                    self->view->vptr->applySettings(self->view, settings);
+                    return 0;
+            }
+            if (HIWORD(wParam) == EN_CHANGE && self->model && self->view) {
+                bool mod = self->view->vptr->isModified(self->view);
+                self->model->vptr->setDirty(self->model, mod);
+                self->view->vptr->updateTitle(self->view, self->model->vptr->getPath(self->model), mod);
+                self->view->vptr->updateStatus(self->view);
+            }
+            break;
+        }
+
+        case WM_CLOSE:
+            if (!confirm_discard_changes(self)) return 0;
+            DestroyWindow(hwnd);
+            return 0;
+
+        case WM_DESTROY:
+            PostQuitMessage(0);
+            return 0;
+    }
+    return DefWindowProcA(hwnd, msg, wParam, lParam);
+}
+
+static HACCEL ctrl_get_accel(const BteEditorController *self) { return self->hAccel; }
+static HWND ctrl_get_main_wnd(const BteEditorController *self) { return self->view ? self->view->vptr->getMainWnd(self->view) : NULL; }
+
+static void ctrl_destroy(void *obj) {
+    BteEditorController *self = (BteEditorController *)obj;
+    bte_destroy(self->view);
+    bte_destroy(self->model);
+}
+
+static const BteEditorControllerVtbl g_ctrl_vtbl = {
+    ctrl_init,
+    ctrl_open_from_cmdline,
+    ctrl_handle_message,
+    ctrl_get_accel,
+    ctrl_get_main_wnd
+};
+
+BteEditorController *bte_editor_controller_new(void) {
+    BteEditorController *c = (BteEditorController *)calloc(1, sizeof(BteEditorController));
+    if (!c) return NULL;
+    c->base.destroy = ctrl_destroy;
+    c->vptr = &g_ctrl_vtbl;
+    return c;
+}

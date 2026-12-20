@@ -1,0 +1,38 @@
+win32-api
+classic-mingw32
+gcc-6.3.0
+c-language
+-std=gnu99 -Os -s
+
+multi-file
+resource scripts
+Makefile
+OOP
+MVC
+
+BTE Text Editor
+	File
+		New
+		Open
+		Save
+		Save As
+		Exit
+	Edit
+		Undo/Redo
+		Copy
+		Cut
+		Paste
+		Select All
+		Find
+		Replace
+		Go To Line:Column
+		Indent/Unindent Selected Text
+		Tabs to Spaces
+		Space to Tabs
+	Settings
+		Status Bar CheckBox Default Checked
+		Word Wrap  CheckBox Default Checked
+		Insert Tabs as Spaces CheckBox Default Unchecked
+		Tab Size Default 4
+
+@zipup
