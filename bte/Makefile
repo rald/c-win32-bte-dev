@@ -15,6 +15,7 @@ SRCS := \
 	$(SRC_DIR)/main.c \
 	$(SRC_DIR)/model/document_model.c \
 	$(SRC_DIR)/view/editor_view.c \
+	$(SRC_DIR)/view/syntax_highlighter.c \
 	$(SRC_DIR)/controller/editor_controller.c
 
 OBJS := $(patsubst $(SRC_DIR)/%.c,$(OBJ_DIR)/%.o,$(SRCS))

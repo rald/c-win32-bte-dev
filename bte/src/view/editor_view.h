@@ -27,6 +27,7 @@ typedef struct BteEditorViewVtbl {
     bool (*findNext)(BteEditorView *self, const char *needle, bool matchCase, bool backward);
     int  (*replaceAll)(BteEditorView *self, const char *findWhat, const char *replaceWith, bool matchCase);
     void (*goToLineCol)(BteEditorView *self, int line, int col);
+    void (*highlightSyntax)(BteEditorView *self, const char *filePath, const BteSettings *settings);
     void (*showFindDialog)(BteEditorView *self, BteDocumentModel *model);
     void (*showReplaceDialog)(BteEditorView *self, BteDocumentModel *model);
     void (*showGoToDialog)(BteEditorView *self);

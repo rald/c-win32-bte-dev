@@ -44,6 +44,8 @@ BEGIN
             MENUITEM "&4",                      IDM_SETTINGS_TABSIZE_4, CHECKED
             MENUITEM "&8",                      IDM_SETTINGS_TABSIZE_8
         END
+        MENUITEM SEPARATOR
+        MENUITEM "&Syntax Highlighting",      IDM_SETTINGS_SYNTAX, CHECKED
     END
 END
 

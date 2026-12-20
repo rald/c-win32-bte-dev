@@ -13,6 +13,7 @@ typedef struct BteSettings {
     bool wordWrap;
     bool insertTabsAsSpaces;
     int  tabSize;
+    bool syntaxHighlighting;
 } BteSettings;
 
 typedef struct BteDocumentModel BteDocumentModel;

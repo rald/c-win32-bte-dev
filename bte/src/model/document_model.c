@@ -66,5 +66,6 @@ BteDocumentModel *bte_document_model_new(void) {
     m->settings.wordWrap = true;
     m->settings.insertTabsAsSpaces = false;
     m->settings.tabSize = 4;
+    m->settings.syntaxHighlighting = true;
     return m;
 }

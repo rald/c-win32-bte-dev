@@ -1,4 +1,5 @@
 #include "editor_view.h"
+#include "syntax_highlighter.h"
 #include "../resource.h"
 #include <richedit.h>
 #include <commctrl.h>
@@ -275,6 +276,7 @@ static void view_sync_menu_checks(BteEditorView *self, const BteSettings *settin
     CheckMenuItem(hMenu, IDM_SETTINGS_TABSIZE_2, MF_BYCOMMAND | (settings->tabSize == 2 ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(hMenu, IDM_SETTINGS_TABSIZE_4, MF_BYCOMMAND | (settings->tabSize == 4 ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(hMenu, IDM_SETTINGS_TABSIZE_8, MF_BYCOMMAND | (settings->tabSize == 8 ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(hMenu, IDM_SETTINGS_SYNTAX, MF_BYCOMMAND | (settings->syntaxHighlighting ? MF_CHECKED : MF_UNCHECKED));
 }
 
 static bool view_load_file(BteEditorView *self, const char *path) {
@@ -760,6 +762,11 @@ static INT_PTR CALLBACK goto_dlg_proc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM
     return FALSE;
 }
 
+static void view_highlight_syntax(BteEditorView *self, const char *filePath, const BteSettings *settings) {
+    if (!self || !self->hwndEdit || !settings || !settings->syntaxHighlighting) return;
+    bte_syntax_highlight_richedit(self->hwndEdit, filePath, self->hFont);
+}
+
 static void view_show_find_dialog(BteEditorView *self, BteDocumentModel *model) {
     DialogCtx ctx = { self, model };
     DialogBoxParamA(self->hInstance, MAKEINTRESOURCEA(IDD_FIND), self->hwndMain, find_dlg_proc, (LPARAM)&ctx);
@@ -806,6 +813,7 @@ static const BteEditorViewVtbl g_view_vtbl = {
     view_find_next,
     view_replace_all,
     view_goto_line_col,
+    view_highlight_syntax,
     view_show_find_dialog,
     view_show_replace_dialog,
     view_show_goto_dialog,

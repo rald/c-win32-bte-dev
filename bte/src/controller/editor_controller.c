@@ -46,6 +46,7 @@ static void cmd_file_open(BteEditorController *self) {
             self->model->vptr->setDirty(self->model, false);
             self->view->vptr->updateTitle(self->view, path, false);
             self->view->vptr->updateStatus(self->view);
+            self->view->vptr->highlightSyntax(self->view, path, self->model->vptr->getSettings(self->model));
             HWND edit = self->view->vptr->getRichEdit(self->view);
             if (edit && IsWindow(edit)) {
                 SetFocus(edit);
@@ -168,6 +169,7 @@ static void ctrl_open_from_cmdline(BteEditorController *self, const char *cmdLin
         self->model->vptr->setPath(self->model, path);
         self->model->vptr->setDirty(self->model, false);
         self->view->vptr->updateTitle(self->view, path, false);
+        self->view->vptr->highlightSyntax(self->view, path, self->model->vptr->getSettings(self->model));
     } else {
         self->model->vptr->setPath(self->model, path);
         self->view->vptr->updateTitle(self->view, path, false);
@@ -208,9 +210,24 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
             NMHDR *nm = (NMHDR *)lParam;
             if (nm && nm->code == EN_SELCHANGE) {
                 self->view->vptr->updateStatus(self->view);
+                SetTimer(hwnd, 1, 250, NULL);
             }
             break;
         }
+
+        case WM_TIMER:
+            if (wParam == 1) {
+                KillTimer(hwnd, 1);
+                if (self->view && self->model) {
+                    self->view->vptr->highlightSyntax(
+                        self->view,
+                        self->model->vptr->getPath(self->model),
+                        self->model->vptr->getSettings(self->model)
+                    );
+                }
+                return 0;
+            }
+            break;
 
         case WM_COMMAND: {
             WORD id = LOWORD(wParam);
@@ -286,6 +303,13 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
                 case IDM_SETTINGS_TABSIZE_8:
                     settings->tabSize = 8;
                     self->view->vptr->applySettings(self->view, settings);
+                    return 0;
+                case IDM_SETTINGS_SYNTAX:
+                    settings->syntaxHighlighting = !settings->syntaxHighlighting;
+                    self->view->vptr->syncMenuChecks(self->view, settings);
+                    if (settings->syntaxHighlighting) {
+                        self->view->vptr->highlightSyntax(self->view, self->model->vptr->getPath(self->model), settings);
+                    }
                     return 0;
             }
             if (HIWORD(wParam) == EN_CHANGE && self->model && self->view) {
