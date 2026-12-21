@@ -13,6 +13,29 @@ extern LRESULT CALLBACK Bte_MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
 #define SBT_OWNERDRAW 0x1000
 #endif
 
+#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
+#define DWMWA_USE_IMMERSIVE_DARK_MODE 20
+#endif
+#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1
+#define DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1 19
+#endif
+
+typedef HRESULT (WINAPI *PFN_DwmSetWindowAttribute)(HWND, DWORD, LPCVOID, DWORD);
+
+static void apply_dark_title_bar(HWND hwnd) {
+    if (!hwnd || !IsWindow(hwnd)) return;
+    HMODULE hDwmapi = GetModuleHandleA("dwmapi.dll");
+    if (!hDwmapi) hDwmapi = LoadLibraryA("dwmapi.dll");
+    if (!hDwmapi) return;
+    PFN_DwmSetWindowAttribute pfnDwmSetWindowAttribute =
+        (PFN_DwmSetWindowAttribute)GetProcAddress(hDwmapi, "DwmSetWindowAttribute");
+    if (!pfnDwmSetWindowAttribute) return;
+    BOOL useDark = TRUE;
+    if (FAILED(pfnDwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &useDark, sizeof(useDark)))) {
+        pfnDwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1, &useDark, sizeof(useDark));
+    }
+}
+
 static const COLORREF BTE_DARK_BG      = RGB(30, 30, 30);    /* #1E1E1E */
 static const COLORREF BTE_DARK_FG      = RGB(212, 212, 212); /* #D4D4D4 */
 static const COLORREF BTE_STATUS_BG    = RGB(37, 37, 38);    /* #252526 */
@@ -332,6 +355,7 @@ static bool view_create(BteEditorView *self, HINSTANCE hInstance, void *controll
         NULL, NULL, hInstance, controller
     );
     if (!self->hwndMain) return false;
+    apply_dark_title_bar(self->hwndMain);
 
     HMENU hMenu = GetMenu(self->hwndMain);
     if (hMenu) {
@@ -403,6 +427,7 @@ static void view_update_title(BteEditorView *self, const char *filePath, bool di
     }
     char title[512];
     snprintf(title, sizeof(title), "%s%s - BTE Text Editor", dirty ? "*" : "", name);
+    apply_dark_title_bar(self->hwndMain);
     SetWindowTextA(self->hwndMain, title);
 }
 
