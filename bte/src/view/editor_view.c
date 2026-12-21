@@ -109,6 +109,7 @@ static LRESULT CALLBACK bte_edit_subclass_proc(HWND hwnd, UINT msg, WPARAM wPara
             }
         }
     }
+
     if (self && self->origEditProc) {
         return CallWindowProcA(self->origEditProc, hwnd, msg, wParam, lParam);
     }
@@ -292,12 +293,38 @@ static void view_apply_settings(BteEditorView *self, const BteSettings *settings
     }
     DWORD curStyle = (DWORD)GetWindowLongA(self->hwndEdit, GWL_STYLE);
     bool curWrap = ((curStyle & WS_HSCROLL) == 0);
+    bool recreated = false;
     if (curWrap != settings->wordWrap) {
+        CHARRANGE savedSel = { 0, 0 };
+        POINT savedScroll = { 0, 0 };
+        if (self->hwndEdit) {
+            SendMessage(self->hwndEdit, EM_EXGETSEL, 0, (LPARAM)&savedSel);
+            SendMessage(self->hwndEdit, EM_GETSCROLLPOS, 0, (LPARAM)&savedScroll);
+        }
         recreate_richedit(self, settings->wordWrap);
+        recreated = true;
+        if (self->hwndEdit) {
+            SendMessage(self->hwndEdit, EM_EXSETSEL, 0, (LPARAM)&savedSel);
+            SendMessage(self->hwndEdit, EM_SETSCROLLPOS, 0, (LPARAM)&savedScroll);
+        }
     }
     apply_tab_stops(self->hwndEdit, settings->tabSize);
     view_layout(self);
     self->vptr->syncMenuChecks(self, settings);
+    if (recreated && self->controller) {
+        struct {
+            BteObject base;
+            const void *vptr;
+            HINSTANCE hInstance;
+            HACCEL hAccel;
+            BteDocumentModel *model;
+        } *ctrlHdr = (void *)self->controller;
+        if (ctrlHdr->model && ctrlHdr->model->vptr) {
+            const char *curPath = ctrlHdr->model->vptr->getPath(ctrlHdr->model);
+            self->vptr->highlightSyntax(self, curPath, settings);
+            self->vptr->syncMenuChecksForFile(self, settings, curPath);
+        }
+    }
 }
 
 static void view_sync_menu_checks_for_file(BteEditorView *self, const BteSettings *settings, const char *filePath) {

@@ -305,7 +305,6 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
             NMHDR *nm = (NMHDR *)lParam;
             if (nm && nm->code == EN_SELCHANGE) {
                 self->view->vptr->updateStatus(self->view);
-                SetTimer(hwnd, 1, 250, NULL);
             }
             break;
         }

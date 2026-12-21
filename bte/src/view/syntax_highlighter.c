@@ -124,7 +124,9 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
     cpMap[got] = cp;
 
     CHARRANGE origSel = { 0, 0 };
+    POINT origScroll = { 0, 0 };
     SendMessage(hwndEdit, EM_EXGETSEL, 0, (LPARAM)&origSel);
+    SendMessage(hwndEdit, EM_GETSCROLLPOS, 0, (LPARAM)&origScroll);
     BOOL origMod = (SendMessage(hwndEdit, EM_GETMODIFY, 0, 0) != 0);
     LRESULT origMask = SendMessage(hwndEdit, EM_SETEVENTMASK, 0, 0);
 
@@ -243,6 +245,7 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
     }
 
     SendMessage(hwndEdit, EM_EXSETSEL, 0, (LPARAM)&origSel);
+    SendMessage(hwndEdit, EM_SETSCROLLPOS, 0, (LPARAM)&origScroll);
     SendMessage(hwndEdit, EM_SETMODIFY, origMod ? TRUE : FALSE, 0);
     SendMessage(hwndEdit, EM_SETEVENTMASK, 0, origMask);
     SendMessage(hwndEdit, WM_SETREDRAW, TRUE, 0);
@@ -258,7 +261,9 @@ void bte_syntax_clear_richedit(HWND hwndEdit, HFONT hFont) {
     if (len < 0) return;
 
     CHARRANGE origSel = { 0, 0 };
+    POINT origScroll = { 0, 0 };
     SendMessage(hwndEdit, EM_EXGETSEL, 0, (LPARAM)&origSel);
+    SendMessage(hwndEdit, EM_GETSCROLLPOS, 0, (LPARAM)&origScroll);
     BOOL origMod = (SendMessage(hwndEdit, EM_GETMODIFY, 0, 0) != 0);
     LRESULT origMask = SendMessage(hwndEdit, EM_SETEVENTMASK, 0, 0);
 
@@ -291,6 +296,7 @@ void bte_syntax_clear_richedit(HWND hwndEdit, HFONT hFont) {
     SendMessageA(hwndEdit, EM_SETCHARFORMAT, SCF_ALL, (LPARAM)&cf);
 
     SendMessage(hwndEdit, EM_EXSETSEL, 0, (LPARAM)&origSel);
+    SendMessage(hwndEdit, EM_SETSCROLLPOS, 0, (LPARAM)&origScroll);
     SendMessage(hwndEdit, EM_SETMODIFY, origMod ? TRUE : FALSE, 0);
     SendMessage(hwndEdit, EM_SETEVENTMASK, 0, origMask);
     SendMessage(hwndEdit, WM_SETREDRAW, TRUE, 0);
