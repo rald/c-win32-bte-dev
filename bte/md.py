@@ -1,6 +1,7 @@
 from pathlib import Path
 import os
 
+title = "BTE Text Editor"
 dir = "."
 wildcards = ["*.c", "*.h", "*.rc", "Makefile", "md.py"]
 
@@ -12,9 +13,14 @@ for pattern in wildcards:
             matches.append(str(path))
 
 fout = open("project.md", "w")
+fout.write(f"# Project: {title}\n")
 for file in matches:
 	fin = open(file, "r")
 	content = fin.read()
 	ext = os.path.splitext(file)[1].lstrip(".")
-	fout.write(f"# {file}\n")
-	fout.write(f"
+	fout.write(f"## {file}\n")
+	fout.write(f"```{ext}\n")
+	fout.write(f"{content}\n")
+	fout.write(f"```\n")
+	fin.close()
+fout.close()

@@ -1,4 +1,57 @@
-# src\controller\editor_controller.c
+# Project: BTE Text Editor
+## src\main.c
+```c
+#include <windows.h>
+#include "controller/editor_controller.h"
+
+static BteEditorController *g_ctrl = NULL;
+
+LRESULT CALLBACK Bte_MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (msg == WM_NCCREATE) {
+        CREATESTRUCTA *cs = (CREATESTRUCTA *)lParam;
+        SetWindowLongPtrA(hwnd, GWLP_USERDATA, (LONG_PTR)cs->lpCreateParams);
+    }
+    BteEditorController *ctrl = (BteEditorController *)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
+    if (!ctrl) ctrl = g_ctrl;
+    if (ctrl && ctrl->vptr) {
+        return ctrl->vptr->handleMessage(ctrl, hwnd, msg, wParam, lParam);
+    }
+    return DefWindowProcA(hwnd, msg, wParam, lParam);
+}
+
+int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow) {
+    (void)hPrevInstance;
+    (void)lpCmdLine;
+    (void)nCmdShow;
+
+    g_ctrl = bte_editor_controller_new();
+    if (!g_ctrl) return 1;
+
+    if (!g_ctrl->vptr->init(g_ctrl, hInstance)) {
+        bte_destroy(g_ctrl);
+        return 1;
+    }
+    if (lpCmdLine && lpCmdLine[0] != '\0') {
+        g_ctrl->vptr->openFromCmdLine(g_ctrl, lpCmdLine);
+    }
+
+    MSG msg;
+    HWND hwndMain = g_ctrl->vptr->getMainWnd(g_ctrl);
+    HACCEL hAccel = g_ctrl->vptr->getAccel(g_ctrl);
+
+    while (GetMessageA(&msg, NULL, 0, 0) > 0) {
+        if (!hAccel || !TranslateAcceleratorA(hwndMain, hAccel, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageA(&msg);
+        }
+    }
+
+    bte_destroy(g_ctrl);
+    g_ctrl = NULL;
+    return (int)msg.wParam;
+}
+```
+## src\controller\editor_controller.c
 ```c
 #include "editor_controller.h"
 #include "../view/syntax_highlighter.h"
@@ -618,61 +671,9 @@ BteEditorController *bte_editor_controller_new(void) {
     c->base.destroy = ctrl_destroy;
     c->vptr = &g_ctrl_vtbl;
     return c;
-}```
-
-# src\main.c
-```c
-#include <windows.h>
-#include "controller/editor_controller.h"
-
-static BteEditorController *g_ctrl = NULL;
-
-LRESULT CALLBACK Bte_MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    if (msg == WM_NCCREATE) {
-        CREATESTRUCTA *cs = (CREATESTRUCTA *)lParam;
-        SetWindowLongPtrA(hwnd, GWLP_USERDATA, (LONG_PTR)cs->lpCreateParams);
-    }
-    BteEditorController *ctrl = (BteEditorController *)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
-    if (!ctrl) ctrl = g_ctrl;
-    if (ctrl && ctrl->vptr) {
-        return ctrl->vptr->handleMessage(ctrl, hwnd, msg, wParam, lParam);
-    }
-    return DefWindowProcA(hwnd, msg, wParam, lParam);
 }
-
-int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow) {
-    (void)hPrevInstance;
-    (void)lpCmdLine;
-    (void)nCmdShow;
-
-    g_ctrl = bte_editor_controller_new();
-    if (!g_ctrl) return 1;
-
-    if (!g_ctrl->vptr->init(g_ctrl, hInstance)) {
-        bte_destroy(g_ctrl);
-        return 1;
-    }
-    if (lpCmdLine && lpCmdLine[0] != '\0') {
-        g_ctrl->vptr->openFromCmdLine(g_ctrl, lpCmdLine);
-    }
-
-    MSG msg;
-    HWND hwndMain = g_ctrl->vptr->getMainWnd(g_ctrl);
-    HACCEL hAccel = g_ctrl->vptr->getAccel(g_ctrl);
-
-    while (GetMessageA(&msg, NULL, 0, 0) > 0) {
-        if (!hAccel || !TranslateAcceleratorA(hwndMain, hAccel, &msg)) {
-            TranslateMessage(&msg);
-            DispatchMessageA(&msg);
-        }
-    }
-
-    bte_destroy(g_ctrl);
-    g_ctrl = NULL;
-    return (int)msg.wParam;
-}```
-
-# src\model\document_model.c
+```
+## src\model\document_model.c
 ```c
 #include "document_model.h"
 #include <string.h>
@@ -745,9 +746,9 @@ BteDocumentModel *bte_document_model_new(void) {
     m->settings.syntaxHighlighting = true;
     m->settings.autoIndent = true;
     return m;
-}```
-
-# src\view\editor_view.c
+}
+```
+## src\view\editor_view.c
 ```c
 #include "editor_view.h"
 #include "syntax_highlighter.h"
@@ -1834,9 +1835,9 @@ BteEditorView *bte_editor_view_new(void) {
     v->base.destroy = view_destroy;
     v->vptr = &g_view_vtbl;
     return v;
-}```
-
-# src\view\syntax_highlighter.c
+}
+```
+## src\view\syntax_highlighter.c
 ```c
 #include "syntax_highlighter.h"
 #include <richedit.h>
@@ -2128,91 +2129,9 @@ void bte_syntax_clear_richedit(HWND hwndEdit, HFONT hFont) {
     SendMessage(hwndEdit, EM_SETEVENTMASK, 0, origMask);
     SendMessage(hwndEdit, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(hwndEdit, NULL, TRUE);
-}```
-
-# src\controller\editor_controller.h
-```h
-#ifndef BTE_EDITOR_CONTROLLER_H
-#define BTE_EDITOR_CONTROLLER_H
-
-#include <windows.h>
-#include <stdbool.h>
-#include "../oop.h"
-#include "../model/document_model.h"
-#include "../view/editor_view.h"
-
-typedef struct BteEditorController BteEditorController;
-
-typedef struct BteEditorControllerVtbl {
-    bool (*init)(BteEditorController *self, HINSTANCE hInstance);
-    void (*openFromCmdLine)(BteEditorController *self, const char *cmdLine);
-    LRESULT (*handleMessage)(BteEditorController *self, HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
-    HACCEL (*getAccel)(const BteEditorController *self);
-    HWND (*getMainWnd)(const BteEditorController *self);
-} BteEditorControllerVtbl;
-
-struct BteEditorController {
-    BteObject base;
-    const BteEditorControllerVtbl *vptr;
-    HINSTANCE hInstance;
-    HACCEL hAccel;
-    BteDocumentModel *model;
-    BteEditorView *view;
-};
-
-BteEditorController *bte_editor_controller_new(void);
-
-#endif /* BTE_EDITOR_CONTROLLER_H */```
-
-# src\model\document_model.h
-```h
-#ifndef BTE_DOCUMENT_MODEL_H
-#define BTE_DOCUMENT_MODEL_H
-
-#include <windows.h>
-#include <stdbool.h>
-#include "../oop.h"
-
-#define BTE_MAX_PATH    MAX_PATH
-#define BTE_MAX_SEARCH  256
-
-typedef struct BteSettings {
-    bool statusBar;
-    bool wordWrap;
-    bool insertTabsAsSpaces;
-    int  tabSize;
-    bool syntaxHighlighting;
-    bool autoIndent;
-} BteSettings;
-
-typedef struct BteDocumentModel BteDocumentModel;
-
-typedef struct BteDocumentModelVtbl {
-    void (*reset)(BteDocumentModel *self);
-    void (*setPath)(BteDocumentModel *self, const char *path);
-    const char *(*getPath)(const BteDocumentModel *self);
-    void (*setDirty)(BteDocumentModel *self, bool dirty);
-    bool (*isDirty)(const BteDocumentModel *self);
-    BteSettings *(*getSettings)(BteDocumentModel *self);
-    void (*setSearch)(BteDocumentModel *self, const char *findText, const char *replaceText, bool matchCase);
-} BteDocumentModelVtbl;
-
-struct BteDocumentModel {
-    BteObject base;
-    const BteDocumentModelVtbl *vptr;
-    char filePath[BTE_MAX_PATH];
-    bool dirty;
-    BteSettings settings;
-    char findText[BTE_MAX_SEARCH];
-    char replaceText[BTE_MAX_SEARCH];
-    bool matchCase;
-};
-
-BteDocumentModel *bte_document_model_new(void);
-
-#endif /* BTE_DOCUMENT_MODEL_H */```
-
-# src\oop.h
+}
+```
+## src\oop.h
 ```h
 #ifndef BTE_OOP_H
 #define BTE_OOP_H
@@ -2232,9 +2151,9 @@ static inline void bte_destroy(void *obj) {
     free(obj);
 }
 
-#endif /* BTE_OOP_H */```
-
-# src\resource.h
+#endif /* BTE_OOP_H */
+```
+## src\resource.h
 ```h
 #ifndef BTE_RESOURCE_H
 #define BTE_RESOURCE_H
@@ -2293,9 +2212,91 @@ static inline void bte_destroy(void *obj) {
 #define IDM_SETTINGS_SYNTAX       40036
 #define IDM_SETTINGS_AUTOINDENT   40037
 
-#endif /* BTE_RESOURCE_H */```
+#endif /* BTE_RESOURCE_H */
+```
+## src\controller\editor_controller.h
+```h
+#ifndef BTE_EDITOR_CONTROLLER_H
+#define BTE_EDITOR_CONTROLLER_H
 
-# src\view\editor_view.h
+#include <windows.h>
+#include <stdbool.h>
+#include "../oop.h"
+#include "../model/document_model.h"
+#include "../view/editor_view.h"
+
+typedef struct BteEditorController BteEditorController;
+
+typedef struct BteEditorControllerVtbl {
+    bool (*init)(BteEditorController *self, HINSTANCE hInstance);
+    void (*openFromCmdLine)(BteEditorController *self, const char *cmdLine);
+    LRESULT (*handleMessage)(BteEditorController *self, HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    HACCEL (*getAccel)(const BteEditorController *self);
+    HWND (*getMainWnd)(const BteEditorController *self);
+} BteEditorControllerVtbl;
+
+struct BteEditorController {
+    BteObject base;
+    const BteEditorControllerVtbl *vptr;
+    HINSTANCE hInstance;
+    HACCEL hAccel;
+    BteDocumentModel *model;
+    BteEditorView *view;
+};
+
+BteEditorController *bte_editor_controller_new(void);
+
+#endif /* BTE_EDITOR_CONTROLLER_H */
+```
+## src\model\document_model.h
+```h
+#ifndef BTE_DOCUMENT_MODEL_H
+#define BTE_DOCUMENT_MODEL_H
+
+#include <windows.h>
+#include <stdbool.h>
+#include "../oop.h"
+
+#define BTE_MAX_PATH    MAX_PATH
+#define BTE_MAX_SEARCH  256
+
+typedef struct BteSettings {
+    bool statusBar;
+    bool wordWrap;
+    bool insertTabsAsSpaces;
+    int  tabSize;
+    bool syntaxHighlighting;
+    bool autoIndent;
+} BteSettings;
+
+typedef struct BteDocumentModel BteDocumentModel;
+
+typedef struct BteDocumentModelVtbl {
+    void (*reset)(BteDocumentModel *self);
+    void (*setPath)(BteDocumentModel *self, const char *path);
+    const char *(*getPath)(const BteDocumentModel *self);
+    void (*setDirty)(BteDocumentModel *self, bool dirty);
+    bool (*isDirty)(const BteDocumentModel *self);
+    BteSettings *(*getSettings)(BteDocumentModel *self);
+    void (*setSearch)(BteDocumentModel *self, const char *findText, const char *replaceText, bool matchCase);
+} BteDocumentModelVtbl;
+
+struct BteDocumentModel {
+    BteObject base;
+    const BteDocumentModelVtbl *vptr;
+    char filePath[BTE_MAX_PATH];
+    bool dirty;
+    BteSettings settings;
+    char findText[BTE_MAX_SEARCH];
+    char replaceText[BTE_MAX_SEARCH];
+    bool matchCase;
+};
+
+BteDocumentModel *bte_document_model_new(void);
+
+#endif /* BTE_DOCUMENT_MODEL_H */
+```
+## src\view\editor_view.h
 ```h
 #ifndef BTE_EDITOR_VIEW_H
 #define BTE_EDITOR_VIEW_H
@@ -2352,9 +2353,9 @@ struct BteEditorView {
 
 BteEditorView *bte_editor_view_new(void);
 
-#endif /* BTE_EDITOR_VIEW_H */```
-
-# src\view\syntax_highlighter.h
+#endif /* BTE_EDITOR_VIEW_H */
+```
+## src\view\syntax_highlighter.h
 ```h
 #ifndef BTE_SYNTAX_HIGHLIGHTER_H
 #define BTE_SYNTAX_HIGHLIGHTER_H
@@ -2366,9 +2367,9 @@ bool bte_syntax_is_c_like(const char *filePath);
 void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hFont);
 void bte_syntax_clear_richedit(HWND hwndEdit, HFONT hFont);
 
-#endif /* BTE_SYNTAX_HIGHLIGHTER_H */```
-
-# src\resources.rc
+#endif /* BTE_SYNTAX_HIGHLIGHTER_H */
+```
+## src\resources.rc
 ```rc
 #include <windows.h>
 #include "resource.h"
@@ -2483,9 +2484,9 @@ BEGIN
     EDITTEXT        IDC_GOTO_INPUT, 54, 10, 70, 14, ES_AUTOHSCROLL
     DEFPUSHBUTTON   "Go To", IDOK, 130, 10, 50, 14
     PUSHBUTTON      "Cancel", IDCANCEL, 130, 28, 50, 14
-END```
-
-# Makefile
+END
+```
+## Makefile
 ```
 # Classic MinGW32 Makefile for BTE Text Editor (GCC 6.3.0, -std=gnu99 -Os -s)
 
@@ -2527,13 +2528,14 @@ $(TARGET): $(OBJS) $(RES_OBJ)
 	$(CC) $(LDFLAGS) $^ -o $@ $(LIBS)
 
 clean:
-	@rm -rf $(OBJ_DIR) $(TARGET)```
-
-# md.py
+	@rm -rf $(OBJ_DIR) $(TARGET)
+```
+## md.py
 ```py
 from pathlib import Path
 import os
 
+title = "BTE Text Editor"
 dir = "."
 wildcards = ["*.c", "*.h", "*.rc", "Makefile", "md.py"]
 
@@ -2545,9 +2547,15 @@ for pattern in wildcards:
             matches.append(str(path))
 
 fout = open("project.md", "w")
+fout.write(f"# Project: {title}\n")
 for file in matches:
 	fin = open(file, "r")
 	content = fin.read()
 	ext = os.path.splitext(file)[1].lstrip(".")
-	fout.write(f"# {file}\n")
-	fout.write(f"```
+	fout.write(f"## {file}\n")
+	fout.write(f"```{ext}\n")
+	fout.write(f"{content}\n")
+	fout.write(f"```\n")
+	fin.close()
+fout.close()
+```
