@@ -1,10 +1,10 @@
 #include "editor_view.h"
 #include "syntax_highlighter.h"
+#include "dark_theme.h"
 #include "../resource.h"
 #include <richedit.h>
 #include <commctrl.h>
 #include <commdlg.h>
-#include <uxtheme.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -46,6 +46,48 @@ static void apply_tab_stops(HWND hwndEdit, int tabSize) {
     InvalidateRect(hwndEdit, NULL, TRUE);
 }
 
+static LRESULT CALLBACK bte_status_subclass_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    BteEditorView *self = (BteEditorView *)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
+    if (msg == WM_ERASEBKGND) {
+        HDC hdc = (HDC)wParam;
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        FillRect(hdc, &rc, bte_dark_get_surface_brush());
+        return 1;
+    }
+    if (msg == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(hwnd, &ps);
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        FillRect(hdc, &rc, bte_dark_get_surface_brush());
+
+        HPEN pen = CreatePen(PS_SOLID, 1, BTE_DARK_BORDER);
+        HPEN oldPen = (HPEN)SelectObject(hdc, pen);
+        MoveToEx(hdc, rc.left, rc.top, NULL);
+        LineTo(hdc, rc.right, rc.top);
+        SelectObject(hdc, oldPen);
+        DeleteObject(pen);
+
+        char buf[256] = "";
+        GetWindowTextA(hwnd, buf, sizeof(buf));
+        if (self && self->hFont) {
+            SelectObject(hdc, self->hFont);
+        }
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, BTE_DARK_TEXT);
+        RECT rcText = rc;
+        rcText.left += 6;
+        rcText.top += 1;
+        DrawTextA(hdc, buf, -1, &rcText, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    if (self && self->origStatusProc) {
+        return CallWindowProcA(self->origStatusProc, hwnd, msg, wParam, lParam);
+    }
+    return DefWindowProcA(hwnd, msg, wParam, lParam);
+}
 
 static LRESULT CALLBACK bte_edit_subclass_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     BteEditorView *self = (BteEditorView *)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
@@ -196,12 +238,13 @@ static HWND recreate_richedit(BteEditorView *self, bool wordWrap) {
     );
 
     if (newEdit) {
-        SendMessage(newEdit, EM_SETBKGNDCOLOR, 0, (LPARAM)GetSysColor(COLOR_WINDOW));
+        SendMessage(newEdit, EM_SETBKGNDCOLOR, 0, (LPARAM)BTE_DARK_BG);
+        bte_dark_apply_window_theme(newEdit);
         CHARFORMATA cf;
         memset(&cf, 0, sizeof(cf));
         cf.cbSize = sizeof(cf);
         cf.dwMask = CFM_COLOR;
-        cf.crTextColor = GetSysColor(COLOR_WINDOWTEXT);
+        cf.crTextColor = BTE_DARK_TEXT;
         if (self->hFont) {
             LOGFONTA lf;
             if (GetObjectA(self->hFont, sizeof(lf), &lf) == sizeof(lf)) {
@@ -245,6 +288,7 @@ static bool view_create(BteEditorView *self, HINSTANCE hInstance, void *controll
     self->hRichEditDll = LoadLibraryA("RICHED20.DLL");
 
     InitCommonControls();
+    bte_dark_init();
 
     WNDCLASSEXA wc;
     memset(&wc, 0, sizeof(wc));
@@ -252,7 +296,7 @@ static bool view_create(BteEditorView *self, HINSTANCE hInstance, void *controll
     wc.lpfnWndProc = Bte_MainWndProc;
     wc.hInstance = hInstance;
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
-    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    wc.hbrBackground = bte_dark_get_surface_brush();
     wc.lpszClassName = "BteEditorWndClass";
     wc.lpszMenuName = MAKEINTRESOURCEA(IDR_MAINMENU);
     RegisterClassExA(&wc);
@@ -266,6 +310,13 @@ static bool view_create(BteEditorView *self, HINSTANCE hInstance, void *controll
         NULL, NULL, hInstance, controller
     );
     if (!self->hwndMain) return false;
+
+    bte_dark_apply_titlebar(self->hwndMain);
+    HMENU hMenu = GetMenu(self->hwndMain);
+    if (hMenu) {
+        bte_dark_owner_draw_menu(hMenu);
+        DrawMenuBar(self->hwndMain);
+    }
 
     self->hFont = CreateFontA(
         -15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
@@ -281,11 +332,14 @@ static bool view_create(BteEditorView *self, HINSTANCE hInstance, void *controll
         WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP,
         0, 0, 0, 0, self->hwndMain, (HMENU)2, hInstance, NULL
     );
-    if (self->hwndStatus && self->hFont) {
-        SendMessage(self->hwndStatus, WM_SETFONT, (WPARAM)self->hFont, TRUE);
+    if (self->hwndStatus) {
+        if (self->hFont) {
+            SendMessage(self->hwndStatus, WM_SETFONT, (WPARAM)self->hFont, TRUE);
+        }
+        SendMessage(self->hwndStatus, SB_SETBKCOLOR, 0, (LPARAM)BTE_DARK_SURFACE);
+        SetWindowLongPtrA(self->hwndStatus, GWLP_USERDATA, (LONG_PTR)self);
+        self->origStatusProc = (WNDPROC)SetWindowLongPtrA(self->hwndStatus, GWLP_WNDPROC, (LONG_PTR)bte_status_subclass_proc);
     }
-
-
 
     recreate_richedit(self, true);
     apply_tab_stops(self->hwndEdit, 4);
@@ -343,7 +397,7 @@ static void view_update_status(BteEditorView *self) {
     char buf[128];
     const char *mode = self->overwriteMode ? "OVR" : "INS";
     snprintf(buf, sizeof(buf), "  Ln %ld, Col %ld    %s", line + 1, col + 1, mode);
-    SendMessageA(self->hwndStatus, SB_SETTEXTA, 0, (LPARAM)buf);
+    SetWindowTextA(self->hwndStatus, buf);
     InvalidateRect(self->hwndStatus, NULL, TRUE);
 }
 
@@ -426,6 +480,7 @@ static void view_sync_menu_checks_for_file(BteEditorView *self, const BteSetting
     UINT syntaxCheck = (isCH && settings->syntaxHighlighting) ? MF_CHECKED : MF_UNCHECKED;
     CheckMenuItem(hMenu, IDM_SETTINGS_SYNTAX, MF_BYCOMMAND | syntaxCheck);
     EnableMenuItem(hMenu, IDM_SETTINGS_SYNTAX, MF_BYCOMMAND | (isCH ? MF_ENABLED : MF_GRAYED));
+    bte_dark_owner_draw_menu(hMenu);
 }
 
 static void view_sync_menu_checks(BteEditorView *self, const BteSettings *settings) {
@@ -769,7 +824,6 @@ static void view_goto_line_col(BteEditorView *self, int line, int col) {
     long targetLine = line - 1;
     if (targetLine >= lineCount) targetLine = lineCount - 1;
 
-    /* EM_LINEINDEX and EM_LINELENGTH take a 0-based line index */
     long lineIdx = (long)SendMessage(self->hwndEdit, EM_LINEINDEX, (WPARAM)targetLine, 0);
     if (lineIdx < 0) lineIdx = 0;
 
@@ -780,7 +834,6 @@ static void view_goto_line_col(BteEditorView *self, int line, int col) {
     if (colOffset > lineLen) colOffset = lineLen;
     long target = lineIdx + colOffset;
 
-    /* Ensure main window is active and edit control receives focus before caret update */
     if (self->hwndMain) {
         SetActiveWindow(self->hwndMain);
     }
@@ -795,6 +848,24 @@ static void view_goto_line_col(BteEditorView *self, int line, int col) {
     self->vptr->updateStatus(self);
 }
 
+static INT_PTR handle_dark_dialog_colors(UINT msg, WPARAM wParam) {
+    HDC hdc = (HDC)wParam;
+    if (msg == WM_CTLCOLORDLG) {
+        return (INT_PTR)bte_dark_get_surface_brush();
+    }
+    if (msg == WM_CTLCOLORSTATIC || msg == WM_CTLCOLORBTN) {
+        SetTextColor(hdc, BTE_DARK_TEXT);
+        SetBkColor(hdc, BTE_DARK_SURFACE);
+        return (INT_PTR)bte_dark_get_surface_brush();
+    }
+    if (msg == WM_CTLCOLOREDIT) {
+        SetTextColor(hdc, BTE_DARK_TEXT);
+        SetBkColor(hdc, BTE_DARK_CONTROL_BG);
+        return (INT_PTR)bte_dark_get_control_brush();
+    }
+    return 0;
+}
+
 typedef struct DialogCtx {
     BteEditorView *view;
     BteDocumentModel *model;
@@ -802,10 +873,14 @@ typedef struct DialogCtx {
 
 static INT_PTR CALLBACK find_dlg_proc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lParam) {
     DialogCtx *ctx = (DialogCtx *)GetWindowLongPtrA(hDlg, GWLP_USERDATA);
+    INT_PTR colorRet = handle_dark_dialog_colors(msg, wParam);
+    if (colorRet) return colorRet;
+
     switch (msg) {
         case WM_INITDIALOG: {
             ctx = (DialogCtx *)lParam;
             SetWindowLongPtrA(hDlg, GWLP_USERDATA, (LONG_PTR)ctx);
+            bte_dark_apply_dialog(hDlg);
             SetDlgItemTextA(hDlg, IDC_FIND_TEXT, ctx->model->findText);
             CheckDlgButton(hDlg, IDC_FIND_MATCHCASE, ctx->model->matchCase ? BST_CHECKED : BST_UNCHECKED);
             return TRUE;
@@ -834,10 +909,14 @@ static INT_PTR CALLBACK find_dlg_proc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM
 
 static INT_PTR CALLBACK replace_dlg_proc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lParam) {
     DialogCtx *ctx = (DialogCtx *)GetWindowLongPtrA(hDlg, GWLP_USERDATA);
+    INT_PTR colorRet = handle_dark_dialog_colors(msg, wParam);
+    if (colorRet) return colorRet;
+
     switch (msg) {
         case WM_INITDIALOG: {
             ctx = (DialogCtx *)lParam;
             SetWindowLongPtrA(hDlg, GWLP_USERDATA, (LONG_PTR)ctx);
+            bte_dark_apply_dialog(hDlg);
             SetDlgItemTextA(hDlg, IDC_REPLACE_FIND, ctx->model->findText);
             SetDlgItemTextA(hDlg, IDC_REPLACE_WITH, ctx->model->replaceText);
             CheckDlgButton(hDlg, IDC_REPLACE_MATCHCASE, ctx->model->matchCase ? BST_CHECKED : BST_UNCHECKED);
@@ -879,10 +958,14 @@ static INT_PTR CALLBACK replace_dlg_proc(HWND hDlg, UINT msg, WPARAM wParam, LPA
 
 static INT_PTR CALLBACK goto_dlg_proc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lParam) {
     BteEditorView *view = (BteEditorView *)GetWindowLongPtrA(hDlg, GWLP_USERDATA);
+    INT_PTR colorRet = handle_dark_dialog_colors(msg, wParam);
+    if (colorRet) return colorRet;
+
     switch (msg) {
         case WM_INITDIALOG: {
             view = (BteEditorView *)lParam;
             SetWindowLongPtrA(hDlg, GWLP_USERDATA, (LONG_PTR)view);
+            bte_dark_apply_dialog(hDlg);
             char initBuf[64] = "1:1";
             if (view && view->hwndEdit) {
                 CHARRANGE cr = { 0, 0 };

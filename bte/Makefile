@@ -14,6 +14,7 @@ OBJ_DIR := obj
 SRCS := \
 	$(SRC_DIR)/main.c \
 	$(SRC_DIR)/model/document_model.c \
+	$(SRC_DIR)/view/dark_theme.c \
 	$(SRC_DIR)/view/editor_view.c \
 	$(SRC_DIR)/view/syntax_highlighter.c \
 	$(SRC_DIR)/controller/editor_controller.c

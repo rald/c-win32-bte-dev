@@ -44,6 +44,7 @@ struct BteEditorView {
     HWND hwndEdit;
     HWND hwndStatus;
     WNDPROC origEditProc;
+    WNDPROC origStatusProc;
     HMODULE hRichEditDll;
     HFONT hFont;
     bool overwriteMode;

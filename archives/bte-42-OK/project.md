@@ -54,6 +54,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 ```c
 #include "editor_controller.h"
 #include "../view/syntax_highlighter.h"
+#include "../view/dark_theme.h"
 #include "../resource.h"
 #include <commdlg.h>
 #include <richedit.h>
@@ -221,7 +222,6 @@ static void parse_cmdline_target(const char *cmdLine, char *outPath, size_t path
     }
     token[ti] = '\0';
 
-    /* Optional trailing :line[:col] on the path token */
     char *colon1 = strrchr(token, ':');
     if (colon1 && colon1 > token + 1) {
         char *endp = NULL;
@@ -235,7 +235,6 @@ static void parse_cmdline_target(const char *cmdLine, char *outPath, size_t path
     strncpy(outPath, token, pathCap - 1);
     outPath[pathCap - 1] = '\0';
 
-    /* Optional separate +line or line:col argument */
     while (*p == ' ' || *p == '\t') p++;
     if (*p != '\0') {
         int line = 0, col = 0;
@@ -287,6 +286,13 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
     BteSettings *settings = self->model ? self->model->vptr->getSettings(self->model) : NULL;
 
     switch (msg) {
+        case WM_ERASEBKGND: {
+            HDC hdc = (HDC)wParam;
+            RECT rc;
+            GetClientRect(hwnd, &rc);
+            FillRect(hdc, &rc, bte_dark_get_surface_brush());
+            return 1;
+        }
         case WM_MEASUREITEM: {
             LPMEASUREITEMSTRUCT mis = (LPMEASUREITEMSTRUCT)lParam;
             if (mis && mis->CtlType == ODT_MENU) {
@@ -299,14 +305,16 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
                 HDC hdc = GetDC(hwnd);
                 HFONT hFont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
                 HFONT hOld = hFont ? (HFONT)SelectObject(hdc, hFont) : NULL;
-                int nameW = 120;
+                int nameW = 100;
                 int accelW = 0;
+                bool hasTab = false;
                 if (label && hdc) {
                     const char *tab = strchr(label, '\t');
                     char cleanName[256];
                     char cleanAccel[128];
                     SIZE sz = { 0, 0 };
                     if (tab) {
+                        hasTab = true;
                         int nameLen = (int)(tab - label);
                         strip_mnemonics_copy(label, nameLen, cleanName, sizeof(cleanName));
                         if (cleanName[0] != '\0') {
@@ -326,9 +334,14 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
                 }
                 if (hOld) SelectObject(hdc, hOld);
                 if (hdc) ReleaseDC(hwnd, hdc);
-                mis->itemWidth = nameW + (accelW > 0 ? (accelW + 76) : 56);
-                if (mis->itemWidth < 160) mis->itemWidth = 160;
-                mis->itemHeight = 24;
+                if (hasTab) {
+                    mis->itemWidth = nameW + accelW + 76;
+                    if (mis->itemWidth < 180) mis->itemWidth = 180;
+                } else {
+                    mis->itemWidth = nameW + 24;
+                    if (mis->itemWidth < 40) mis->itemWidth = 40;
+                }
+                mis->itemHeight = 22;
                 return TRUE;
             }
             break;
@@ -336,7 +349,69 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
         case WM_DRAWITEM: {
             LPDRAWITEMSTRUCT dis = (LPDRAWITEMSTRUCT)lParam;
             if (dis && dis->CtlType == ODT_MENU) {
-                return DefWindowProcA(hwnd, msg, wParam, lParam);
+                HDC hdc = dis->hDC;
+                RECT rc = dis->rcItem;
+                bool selected = (dis->itemState & (ODS_SELECTED | ODS_HOTLIGHT)) != 0;
+                bool disabled = (dis->itemState & (ODS_DISABLED | ODS_GRAYED)) != 0;
+                bool checked  = (dis->itemState & ODS_CHECKED) != 0;
+
+                HBRUSH br = selected ? CreateSolidBrush(BTE_DARK_HOVER) : bte_dark_get_surface_brush();
+                FillRect(hdc, &rc, br);
+                if (selected) DeleteObject(br);
+
+                if (dis->itemData == 1) {
+                    int y = (rc.top + rc.bottom) / 2;
+                    HPEN pen = CreatePen(PS_SOLID, 1, BTE_DARK_BORDER);
+                    HPEN oldPen = (HPEN)SelectObject(hdc, pen);
+                    MoveToEx(hdc, rc.left + 8, y, NULL);
+                    LineTo(hdc, rc.right - 8, y);
+                    SelectObject(hdc, oldPen);
+                    DeleteObject(pen);
+                    return TRUE;
+                }
+
+                const char *label = (const char *)(ULONG_PTR)dis->itemData;
+                if (label) {
+                    HFONT hFont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+                    HFONT hOldFont = hFont ? (HFONT)SelectObject(hdc, hFont) : NULL;
+                    SetBkMode(hdc, TRANSPARENT);
+                    SetTextColor(hdc, disabled ? BTE_DARK_TEXT_DIM : BTE_DARK_TEXT);
+
+                    DWORD dtFlags = DT_SINGLELINE | DT_VCENTER;
+                    if (dis->itemState & ODS_NOACCEL) dtFlags |= DT_HIDEPREFIX;
+
+                    const char *tab = strchr(label, '\t');
+                    if (tab) {
+                        RECT rcName = rc;
+                        rcName.left += 22;
+                        rcName.right -= 12;
+                        char nameBuf[256];
+                        int nameLen = (int)(tab - label);
+                        if (nameLen >= (int)sizeof(nameBuf)) nameLen = (int)sizeof(nameBuf) - 1;
+                        memcpy(nameBuf, label, (size_t)nameLen);
+                        nameBuf[nameLen] = '\0';
+                        DrawTextA(hdc, nameBuf, -1, &rcName, dtFlags | DT_LEFT);
+
+                        RECT rcAccel = rc;
+                        rcAccel.right -= 16;
+                        DrawTextA(hdc, tab + 1, -1, &rcAccel, dtFlags | DT_RIGHT | DT_NOPREFIX);
+                    } else {
+                        RECT rcText = rc;
+                        rcText.left += (checked ? 22 : 10);
+                        rcText.right -= 8;
+                        DrawTextA(hdc, label, -1, &rcText, dtFlags | DT_LEFT);
+                    }
+
+                    if (checked) {
+                        RECT rcChk = rc;
+                        rcChk.left += 4;
+                        rcChk.right = rc.left + 20;
+                        DrawTextA(hdc, "v", -1, &rcChk, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+                    }
+
+                    if (hOldFont) SelectObject(hdc, hOldFont);
+                }
+                return TRUE;
             }
             break;
         }
@@ -515,6 +590,7 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
             return 0;
 
         case WM_DESTROY:
+            bte_dark_cleanup();
             PostQuitMessage(0);
             return 0;
     }
@@ -621,15 +697,184 @@ BteDocumentModel *bte_document_model_new(void) {
     return m;
 }
 ```
+# src\view\dark_theme.c
+```c
+#include "dark_theme.h"
+#include <stdlib.h>
+#include <string.h>
+
+#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
+#define DWMWA_USE_IMMERSIVE_DARK_MODE 20
+#endif
+
+typedef HRESULT (WINAPI *PFN_DwmSetWindowAttribute)(HWND, DWORD, LPCVOID, DWORD);
+typedef HRESULT (WINAPI *PFN_SetWindowTheme)(HWND, LPCWSTR, LPCWSTR);
+
+static HBRUSH g_brBg = NULL;
+static HBRUSH g_brSurface = NULL;
+static HBRUSH g_brControl = NULL;
+static HMODULE g_hDwmapi = NULL;
+static HMODULE g_hUxtheme = NULL;
+static PFN_DwmSetWindowAttribute g_pDwmSetAttr = NULL;
+static PFN_SetWindowTheme g_pSetWindowTheme = NULL;
+
+typedef struct MenuLabelNode {
+    char *text;
+    struct MenuLabelNode *next;
+} MenuLabelNode;
+
+static MenuLabelNode *g_menuLabels = NULL;
+
+static const char *alloc_menu_label(const char *s) {
+    if (!s) return "";
+    size_t len = strlen(s);
+    char *copy = (char *)malloc(len + 1);
+    if (!copy) return "";
+    memcpy(copy, s, len + 1);
+    MenuLabelNode *node = (MenuLabelNode *)malloc(sizeof(MenuLabelNode));
+    if (node) {
+        node->text = copy;
+        node->next = g_menuLabels;
+        g_menuLabels = node;
+    }
+    return copy;
+}
+
+void bte_dark_init(void) {
+    if (!g_brBg) g_brBg = CreateSolidBrush(BTE_DARK_BG);
+    if (!g_brSurface) g_brSurface = CreateSolidBrush(BTE_DARK_SURFACE);
+    if (!g_brControl) g_brControl = CreateSolidBrush(BTE_DARK_CONTROL_BG);
+
+    if (!g_hDwmapi) {
+        g_hDwmapi = LoadLibraryA("dwmapi.dll");
+        if (g_hDwmapi) {
+            g_pDwmSetAttr = (PFN_DwmSetWindowAttribute)GetProcAddress(g_hDwmapi, "DwmSetWindowAttribute");
+        }
+    }
+    if (!g_hUxtheme) {
+        g_hUxtheme = LoadLibraryA("uxtheme.dll");
+        if (g_hUxtheme) {
+            g_pSetWindowTheme = (PFN_SetWindowTheme)GetProcAddress(g_hUxtheme, "SetWindowTheme");
+        }
+    }
+}
+
+void bte_dark_cleanup(void) {
+    bte_dark_free_menu_labels();
+    if (g_brBg) { DeleteObject(g_brBg); g_brBg = NULL; }
+    if (g_brSurface) { DeleteObject(g_brSurface); g_brSurface = NULL; }
+    if (g_brControl) { DeleteObject(g_brControl); g_brControl = NULL; }
+    if (g_hUxtheme) { FreeLibrary(g_hUxtheme); g_hUxtheme = NULL; g_pSetWindowTheme = NULL; }
+    if (g_hDwmapi) { FreeLibrary(g_hDwmapi); g_hDwmapi = NULL; g_pDwmSetAttr = NULL; }
+}
+
+void bte_dark_free_menu_labels(void) {
+    MenuLabelNode *n = g_menuLabels;
+    while (n) {
+        MenuLabelNode *next = n->next;
+        free(n->text);
+        free(n);
+        n = next;
+    }
+    g_menuLabels = NULL;
+}
+
+HBRUSH bte_dark_get_bg_brush(void) {
+    if (!g_brBg) g_brBg = CreateSolidBrush(BTE_DARK_BG);
+    return g_brBg;
+}
+
+HBRUSH bte_dark_get_surface_brush(void) {
+    if (!g_brSurface) g_brSurface = CreateSolidBrush(BTE_DARK_SURFACE);
+    return g_brSurface;
+}
+
+HBRUSH bte_dark_get_control_brush(void) {
+    if (!g_brControl) g_brControl = CreateSolidBrush(BTE_DARK_CONTROL_BG);
+    return g_brControl;
+}
+
+void bte_dark_apply_titlebar(HWND hwnd) {
+    if (!hwnd || !g_pDwmSetAttr) return;
+    BOOL useDark = TRUE;
+    if (FAILED(g_pDwmSetAttr(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &useDark, sizeof(useDark)))) {
+        g_pDwmSetAttr(hwnd, 19, &useDark, sizeof(useDark));
+    }
+}
+
+void bte_dark_apply_window_theme(HWND hwnd) {
+    if (!hwnd || !g_pSetWindowTheme) return;
+    g_pSetWindowTheme(hwnd, L"DarkMode_Explorer", NULL);
+}
+
+static BOOL CALLBACK dark_enum_child_proc(HWND hwndChild, LPARAM lParam) {
+    (void)lParam;
+    bte_dark_apply_window_theme(hwndChild);
+    return TRUE;
+}
+
+void bte_dark_apply_dialog(HWND hDlg) {
+    if (!hDlg) return;
+    bte_dark_apply_titlebar(hDlg);
+    EnumChildWindows(hDlg, dark_enum_child_proc, 0);
+}
+
+static void convert_menu_recursive(HMENU hMenu) {
+    if (!hMenu) return;
+
+    MENUINFO mi;
+    memset(&mi, 0, sizeof(mi));
+    mi.cbSize = sizeof(mi);
+    mi.fMask = MIM_BACKGROUND | MIM_APPLYTOSUBMENUS;
+    mi.hbrBack = bte_dark_get_surface_brush();
+    SetMenuInfo(hMenu, &mi);
+
+    int count = GetMenuItemCount(hMenu);
+    for (int i = 0; i < count; i++) {
+        MENUITEMINFOA mii;
+        char textBuf[256];
+        memset(&mii, 0, sizeof(mii));
+        mii.cbSize = sizeof(mii);
+        mii.fMask = MIIM_FTYPE | MIIM_STATE | MIIM_ID | MIIM_SUBMENU | MIIM_STRING | MIIM_DATA;
+        mii.dwTypeData = textBuf;
+        mii.cch = sizeof(textBuf);
+        textBuf[0] = '\0';
+        if (!GetMenuItemInfoA(hMenu, (UINT)i, TRUE, &mii)) continue;
+
+        if (mii.fType & MFT_OWNERDRAW) {
+            if (mii.hSubMenu) convert_menu_recursive(mii.hSubMenu);
+            continue;
+        }
+
+        if (mii.fType & MFT_SEPARATOR) {
+            mii.fMask = MIIM_FTYPE | MIIM_DATA;
+            mii.fType |= MFT_OWNERDRAW;
+            mii.dwItemData = (ULONG_PTR)1;
+            SetMenuItemInfoA(hMenu, (UINT)i, TRUE, &mii);
+        } else {
+            const char *saved = alloc_menu_label(textBuf);
+            mii.fMask = MIIM_FTYPE | MIIM_DATA;
+            mii.fType |= MFT_OWNERDRAW;
+            mii.dwItemData = (ULONG_PTR)saved;
+            SetMenuItemInfoA(hMenu, (UINT)i, TRUE, &mii);
+            if (mii.hSubMenu) convert_menu_recursive(mii.hSubMenu);
+        }
+    }
+}
+
+void bte_dark_owner_draw_menu(HMENU hMenu) {
+    convert_menu_recursive(hMenu);
+}
+```
 # src\view\editor_view.c
 ```c
 #include "editor_view.h"
 #include "syntax_highlighter.h"
+#include "dark_theme.h"
 #include "../resource.h"
 #include <richedit.h>
 #include <commctrl.h>
 #include <commdlg.h>
-#include <uxtheme.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -671,6 +916,48 @@ static void apply_tab_stops(HWND hwndEdit, int tabSize) {
     InvalidateRect(hwndEdit, NULL, TRUE);
 }
 
+static LRESULT CALLBACK bte_status_subclass_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    BteEditorView *self = (BteEditorView *)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
+    if (msg == WM_ERASEBKGND) {
+        HDC hdc = (HDC)wParam;
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        FillRect(hdc, &rc, bte_dark_get_surface_brush());
+        return 1;
+    }
+    if (msg == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(hwnd, &ps);
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        FillRect(hdc, &rc, bte_dark_get_surface_brush());
+
+        HPEN pen = CreatePen(PS_SOLID, 1, BTE_DARK_BORDER);
+        HPEN oldPen = (HPEN)SelectObject(hdc, pen);
+        MoveToEx(hdc, rc.left, rc.top, NULL);
+        LineTo(hdc, rc.right, rc.top);
+        SelectObject(hdc, oldPen);
+        DeleteObject(pen);
+
+        char buf[256] = "";
+        GetWindowTextA(hwnd, buf, sizeof(buf));
+        if (self && self->hFont) {
+            SelectObject(hdc, self->hFont);
+        }
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, BTE_DARK_TEXT);
+        RECT rcText = rc;
+        rcText.left += 6;
+        rcText.top += 1;
+        DrawTextA(hdc, buf, -1, &rcText, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    if (self && self->origStatusProc) {
+        return CallWindowProcA(self->origStatusProc, hwnd, msg, wParam, lParam);
+    }
+    return DefWindowProcA(hwnd, msg, wParam, lParam);
+}
 
 static LRESULT CALLBACK bte_edit_subclass_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     BteEditorView *self = (BteEditorView *)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
@@ -821,12 +1108,13 @@ static HWND recreate_richedit(BteEditorView *self, bool wordWrap) {
     );
 
     if (newEdit) {
-        SendMessage(newEdit, EM_SETBKGNDCOLOR, 0, (LPARAM)GetSysColor(COLOR_WINDOW));
+        SendMessage(newEdit, EM_SETBKGNDCOLOR, 0, (LPARAM)BTE_DARK_BG);
+        bte_dark_apply_window_theme(newEdit);
         CHARFORMATA cf;
         memset(&cf, 0, sizeof(cf));
         cf.cbSize = sizeof(cf);
         cf.dwMask = CFM_COLOR;
-        cf.crTextColor = GetSysColor(COLOR_WINDOWTEXT);
+        cf.crTextColor = BTE_DARK_TEXT;
         if (self->hFont) {
             LOGFONTA lf;
             if (GetObjectA(self->hFont, sizeof(lf), &lf) == sizeof(lf)) {
@@ -870,6 +1158,7 @@ static bool view_create(BteEditorView *self, HINSTANCE hInstance, void *controll
     self->hRichEditDll = LoadLibraryA("RICHED20.DLL");
 
     InitCommonControls();
+    bte_dark_init();
 
     WNDCLASSEXA wc;
     memset(&wc, 0, sizeof(wc));
@@ -877,7 +1166,7 @@ static bool view_create(BteEditorView *self, HINSTANCE hInstance, void *controll
     wc.lpfnWndProc = Bte_MainWndProc;
     wc.hInstance = hInstance;
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
-    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    wc.hbrBackground = bte_dark_get_surface_brush();
     wc.lpszClassName = "BteEditorWndClass";
     wc.lpszMenuName = MAKEINTRESOURCEA(IDR_MAINMENU);
     RegisterClassExA(&wc);
@@ -891,6 +1180,13 @@ static bool view_create(BteEditorView *self, HINSTANCE hInstance, void *controll
         NULL, NULL, hInstance, controller
     );
     if (!self->hwndMain) return false;
+
+    bte_dark_apply_titlebar(self->hwndMain);
+    HMENU hMenu = GetMenu(self->hwndMain);
+    if (hMenu) {
+        bte_dark_owner_draw_menu(hMenu);
+        DrawMenuBar(self->hwndMain);
+    }
 
     self->hFont = CreateFontA(
         -15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
@@ -906,11 +1202,14 @@ static bool view_create(BteEditorView *self, HINSTANCE hInstance, void *controll
         WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP,
         0, 0, 0, 0, self->hwndMain, (HMENU)2, hInstance, NULL
     );
-    if (self->hwndStatus && self->hFont) {
-        SendMessage(self->hwndStatus, WM_SETFONT, (WPARAM)self->hFont, TRUE);
+    if (self->hwndStatus) {
+        if (self->hFont) {
+            SendMessage(self->hwndStatus, WM_SETFONT, (WPARAM)self->hFont, TRUE);
+        }
+        SendMessage(self->hwndStatus, SB_SETBKCOLOR, 0, (LPARAM)BTE_DARK_SURFACE);
+        SetWindowLongPtrA(self->hwndStatus, GWLP_USERDATA, (LONG_PTR)self);
+        self->origStatusProc = (WNDPROC)SetWindowLongPtrA(self->hwndStatus, GWLP_WNDPROC, (LONG_PTR)bte_status_subclass_proc);
     }
-
-
 
     recreate_richedit(self, true);
     apply_tab_stops(self->hwndEdit, 4);
@@ -968,7 +1267,7 @@ static void view_update_status(BteEditorView *self) {
     char buf[128];
     const char *mode = self->overwriteMode ? "OVR" : "INS";
     snprintf(buf, sizeof(buf), "  Ln %ld, Col %ld    %s", line + 1, col + 1, mode);
-    SendMessageA(self->hwndStatus, SB_SETTEXTA, 0, (LPARAM)buf);
+    SetWindowTextA(self->hwndStatus, buf);
     InvalidateRect(self->hwndStatus, NULL, TRUE);
 }
 
@@ -1051,6 +1350,7 @@ static void view_sync_menu_checks_for_file(BteEditorView *self, const BteSetting
     UINT syntaxCheck = (isCH && settings->syntaxHighlighting) ? MF_CHECKED : MF_UNCHECKED;
     CheckMenuItem(hMenu, IDM_SETTINGS_SYNTAX, MF_BYCOMMAND | syntaxCheck);
     EnableMenuItem(hMenu, IDM_SETTINGS_SYNTAX, MF_BYCOMMAND | (isCH ? MF_ENABLED : MF_GRAYED));
+    bte_dark_owner_draw_menu(hMenu);
 }
 
 static void view_sync_menu_checks(BteEditorView *self, const BteSettings *settings) {
@@ -1394,7 +1694,6 @@ static void view_goto_line_col(BteEditorView *self, int line, int col) {
     long targetLine = line - 1;
     if (targetLine >= lineCount) targetLine = lineCount - 1;
 
-    /* EM_LINEINDEX and EM_LINELENGTH take a 0-based line index */
     long lineIdx = (long)SendMessage(self->hwndEdit, EM_LINEINDEX, (WPARAM)targetLine, 0);
     if (lineIdx < 0) lineIdx = 0;
 
@@ -1405,7 +1704,6 @@ static void view_goto_line_col(BteEditorView *self, int line, int col) {
     if (colOffset > lineLen) colOffset = lineLen;
     long target = lineIdx + colOffset;
 
-    /* Ensure main window is active and edit control receives focus before caret update */
     if (self->hwndMain) {
         SetActiveWindow(self->hwndMain);
     }
@@ -1420,6 +1718,24 @@ static void view_goto_line_col(BteEditorView *self, int line, int col) {
     self->vptr->updateStatus(self);
 }
 
+static INT_PTR handle_dark_dialog_colors(UINT msg, WPARAM wParam) {
+    HDC hdc = (HDC)wParam;
+    if (msg == WM_CTLCOLORDLG) {
+        return (INT_PTR)bte_dark_get_surface_brush();
+    }
+    if (msg == WM_CTLCOLORSTATIC || msg == WM_CTLCOLORBTN) {
+        SetTextColor(hdc, BTE_DARK_TEXT);
+        SetBkColor(hdc, BTE_DARK_SURFACE);
+        return (INT_PTR)bte_dark_get_surface_brush();
+    }
+    if (msg == WM_CTLCOLOREDIT) {
+        SetTextColor(hdc, BTE_DARK_TEXT);
+        SetBkColor(hdc, BTE_DARK_CONTROL_BG);
+        return (INT_PTR)bte_dark_get_control_brush();
+    }
+    return 0;
+}
+
 typedef struct DialogCtx {
     BteEditorView *view;
     BteDocumentModel *model;
@@ -1427,10 +1743,14 @@ typedef struct DialogCtx {
 
 static INT_PTR CALLBACK find_dlg_proc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lParam) {
     DialogCtx *ctx = (DialogCtx *)GetWindowLongPtrA(hDlg, GWLP_USERDATA);
+    INT_PTR colorRet = handle_dark_dialog_colors(msg, wParam);
+    if (colorRet) return colorRet;
+
     switch (msg) {
         case WM_INITDIALOG: {
             ctx = (DialogCtx *)lParam;
             SetWindowLongPtrA(hDlg, GWLP_USERDATA, (LONG_PTR)ctx);
+            bte_dark_apply_dialog(hDlg);
             SetDlgItemTextA(hDlg, IDC_FIND_TEXT, ctx->model->findText);
             CheckDlgButton(hDlg, IDC_FIND_MATCHCASE, ctx->model->matchCase ? BST_CHECKED : BST_UNCHECKED);
             return TRUE;
@@ -1459,10 +1779,14 @@ static INT_PTR CALLBACK find_dlg_proc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM
 
 static INT_PTR CALLBACK replace_dlg_proc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lParam) {
     DialogCtx *ctx = (DialogCtx *)GetWindowLongPtrA(hDlg, GWLP_USERDATA);
+    INT_PTR colorRet = handle_dark_dialog_colors(msg, wParam);
+    if (colorRet) return colorRet;
+
     switch (msg) {
         case WM_INITDIALOG: {
             ctx = (DialogCtx *)lParam;
             SetWindowLongPtrA(hDlg, GWLP_USERDATA, (LONG_PTR)ctx);
+            bte_dark_apply_dialog(hDlg);
             SetDlgItemTextA(hDlg, IDC_REPLACE_FIND, ctx->model->findText);
             SetDlgItemTextA(hDlg, IDC_REPLACE_WITH, ctx->model->replaceText);
             CheckDlgButton(hDlg, IDC_REPLACE_MATCHCASE, ctx->model->matchCase ? BST_CHECKED : BST_UNCHECKED);
@@ -1504,10 +1828,14 @@ static INT_PTR CALLBACK replace_dlg_proc(HWND hDlg, UINT msg, WPARAM wParam, LPA
 
 static INT_PTR CALLBACK goto_dlg_proc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lParam) {
     BteEditorView *view = (BteEditorView *)GetWindowLongPtrA(hDlg, GWLP_USERDATA);
+    INT_PTR colorRet = handle_dark_dialog_colors(msg, wParam);
+    if (colorRet) return colorRet;
+
     switch (msg) {
         case WM_INITDIALOG: {
             view = (BteEditorView *)lParam;
             SetWindowLongPtrA(hDlg, GWLP_USERDATA, (LONG_PTR)view);
+            bte_dark_apply_dialog(hDlg);
             char initBuf[64] = "1:1";
             if (view && view->hwndEdit) {
                 CHARRANGE cr = { 0, 0 };
@@ -1630,6 +1958,7 @@ BteEditorView *bte_editor_view_new(void) {
 # src\view\syntax_highlighter.c
 ```c
 #include "syntax_highlighter.h"
+#include "dark_theme.h"
 #include <richedit.h>
 #include <ctype.h>
 #include <stdlib.h>
@@ -1716,7 +2045,7 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
     GETTEXTEX gtx;
     memset(&gtx, 0, sizeof(gtx));
     int len = GetWindowTextLengthA(hwndEdit);
-    if (len <= 0 || len > 512 * 1024) return; /* Cap for responsiveness */
+    if (len <= 0 || len > 512 * 1024) return;
 
     size_t bufCap = (size_t)len * 2 + 4;
     char *text = (char *)malloc(bufCap);
@@ -1734,7 +2063,6 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
         }
     }
 
-    /* Map byte offsets in `text` (which may contain \r\n) to RichEdit character indices */
     long *cpMap = (long *)malloc(((size_t)got + 1) * sizeof(long));
     if (!cpMap) {
         free(text);
@@ -1744,7 +2072,6 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
     for (int idx = 0; idx < got; idx++) {
         cpMap[idx] = cp;
         if (text[idx] == '\r' && idx + 1 < got && text[idx + 1] == '\n') {
-            /* RichEdit 2.0 treats CRLF as 1 character in EM_EXSETSEL */
             cpMap[idx + 1] = cp;
             idx++;
             cp++;
@@ -1763,12 +2090,12 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
 
     SendMessage(hwndEdit, WM_SETREDRAW, FALSE, 0);
 
-    const COLORREF colDefault = GetSysColor(COLOR_WINDOWTEXT);
-    const COLORREF colComment = RGB(0, 128, 0);
-    const COLORREF colString  = RGB(163, 21, 21);
-    const COLORREF colNumber  = RGB(0, 128, 128);
-    const COLORREF colKeyword = RGB(0, 0, 255);
-    const COLORREF colPreproc = RGB(128, 0, 128);
+    const COLORREF colDefault = BTE_DARK_TEXT;
+    const COLORREF colComment = RGB(106, 153, 85);
+    const COLORREF colString  = RGB(206, 145, 120);
+    const COLORREF colNumber  = RGB(181, 206, 168);
+    const COLORREF colKeyword = RGB(86, 156, 214);
+    const COLORREF colPreproc = RGB(197, 134, 192);
 
     apply_color_range(hwndEdit, 0, cpMap[got], colDefault, hFont);
 
@@ -1786,7 +2113,6 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
             continue;
         }
 
-        /* Line comment */
         if (c == '/' && i + 1 < got && text[i + 1] == '/') {
             int start = i;
             i += 2;
@@ -1796,7 +2122,6 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
             continue;
         }
 
-        /* Block comment */
         if (c == '/' && i + 1 < got && text[i + 1] == '*') {
             int start = i;
             i += 2;
@@ -1808,7 +2133,6 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
             continue;
         }
 
-        /* Preprocessor directive */
         if (lineStart && c == '#') {
             int start = i;
             while (i < got && text[i] != '\n' && text[i] != '\r') {
@@ -1823,7 +2147,6 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
             continue;
         }
 
-        /* String or char literal */
         if (c == '"' || c == '\'') {
             char quote = c;
             int start = i;
@@ -1841,7 +2164,6 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
             continue;
         }
 
-        /* Numbers */
         if (isdigit((unsigned char)c) || (c == '.' && i + 1 < got && isdigit((unsigned char)text[i + 1]))) {
             int start = i;
             if (c == '0' && i + 1 < got && (text[i + 1] == 'x' || text[i + 1] == 'X')) {
@@ -1859,7 +2181,6 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
             continue;
         }
 
-        /* Identifiers / keywords */
         if (is_ident_start(c)) {
             int start = i;
             i++;
@@ -1900,7 +2221,7 @@ void bte_syntax_clear_richedit(HWND hwndEdit, HFONT hFont) {
 
     SendMessage(hwndEdit, WM_SETREDRAW, FALSE, 0);
 
-    COLORREF colDefault = GetSysColor(COLOR_WINDOWTEXT);
+    COLORREF colDefault = BTE_DARK_TEXT;
     if (len > 0) {
         apply_color_range(hwndEdit, 0, len, colDefault, hFont);
     }
@@ -2099,6 +2420,36 @@ BteDocumentModel *bte_document_model_new(void);
 
 #endif /* BTE_DOCUMENT_MODEL_H */
 ```
+# src\view\dark_theme.h
+```h
+#ifndef BTE_DARK_THEME_H
+#define BTE_DARK_THEME_H
+
+#include <windows.h>
+#include <stdbool.h>
+
+#define BTE_DARK_BG          RGB(30, 30, 30)
+#define BTE_DARK_SURFACE     RGB(37, 37, 38)
+#define BTE_DARK_CONTROL_BG  RGB(51, 51, 55)
+#define BTE_DARK_HOVER       RGB(62, 62, 66)
+#define BTE_DARK_BORDER      RGB(70, 70, 74)
+#define BTE_DARK_TEXT        RGB(220, 220, 220)
+#define BTE_DARK_TEXT_DIM    RGB(130, 130, 130)
+#define BTE_DARK_ACCENT      RGB(0, 122, 204)
+
+void bte_dark_init(void);
+void bte_dark_cleanup(void);
+HBRUSH bte_dark_get_bg_brush(void);
+HBRUSH bte_dark_get_surface_brush(void);
+HBRUSH bte_dark_get_control_brush(void);
+void bte_dark_apply_titlebar(HWND hwnd);
+void bte_dark_apply_window_theme(HWND hwnd);
+void bte_dark_apply_dialog(HWND hDlg);
+void bte_dark_owner_draw_menu(HMENU hMenu);
+void bte_dark_free_menu_labels(void);
+
+#endif /* BTE_DARK_THEME_H */
+```
 # src\view\editor_view.h
 ```h
 #ifndef BTE_EDITOR_VIEW_H
@@ -2147,6 +2498,7 @@ struct BteEditorView {
     HWND hwndEdit;
     HWND hwndStatus;
     WNDPROC origEditProc;
+    WNDPROC origStatusProc;
     HMODULE hRichEditDll;
     HFONT hFont;
     bool overwriteMode;
@@ -2171,6 +2523,118 @@ void bte_syntax_clear_richedit(HWND hwndEdit, HFONT hFont);
 
 #endif /* BTE_SYNTAX_HIGHLIGHTER_H */
 ```
+# src\resources.rc
+```rc
+#include <windows.h>
+#include "resource.h"
+
+IDR_MAINMENU MENU
+BEGIN
+    POPUP "&File"
+    BEGIN
+        MENUITEM "&New\tCtrl+N",              IDM_FILE_NEW
+        MENUITEM "&Open...\tCtrl+O",           IDM_FILE_OPEN
+        MENUITEM "&Save\tCtrl+S",              IDM_FILE_SAVE
+        MENUITEM "Save &As...",                 IDM_FILE_SAVEAS
+        MENUITEM SEPARATOR
+        MENUITEM "E&xit\tAlt+F4",              IDM_FILE_EXIT
+    END
+    POPUP "&Edit"
+    BEGIN
+        MENUITEM "&Undo\tCtrl+Z",              IDM_EDIT_UNDO
+        MENUITEM "&Redo\tCtrl+Y",              IDM_EDIT_REDO
+        MENUITEM SEPARATOR
+        MENUITEM "Cu&t\tCtrl+X",               IDM_EDIT_CUT
+        MENUITEM "&Copy\tCtrl+C",              IDM_EDIT_COPY
+        MENUITEM "&Paste\tCtrl+V",             IDM_EDIT_PASTE
+        MENUITEM "Select &All\tCtrl+A",        IDM_EDIT_SELECTALL
+        MENUITEM SEPARATOR
+        MENUITEM "&Find...\tCtrl+F",           IDM_EDIT_FIND
+        MENUITEM "&Replace...\tCtrl+H",        IDM_EDIT_REPLACE
+        MENUITEM SEPARATOR
+        MENUITEM "&Go To Line:Column...\tCtrl+G", IDM_EDIT_GOTO
+        MENUITEM SEPARATOR
+        MENUITEM "&Indent Selection\tTab",     IDM_EDIT_INDENT
+        MENUITEM "&Unindent Selection\tShift+Tab", IDM_EDIT_UNINDENT
+        MENUITEM SEPARATOR
+        MENUITEM "&Tabs to Spaces",               IDM_EDIT_TABS_TO_SPACES
+        MENUITEM "&Spaces to Tabs",               IDM_EDIT_SPACES_TO_TABS
+    END
+    POPUP "&Settings"
+    BEGIN
+        MENUITEM "&Status Bar",                 IDM_SETTINGS_STATUSBAR, CHECKED
+        MENUITEM "&Word Wrap",                  IDM_SETTINGS_WORDWRAP, CHECKED
+        MENUITEM "Insert &Tabs as Spaces",      IDM_SETTINGS_TABSTOSPACES
+        POPUP "Tab &Size"
+        BEGIN
+            MENUITEM "&2",                      IDM_SETTINGS_TABSIZE_2
+            MENUITEM "&4",                      IDM_SETTINGS_TABSIZE_4, CHECKED
+            MENUITEM "&8",                      IDM_SETTINGS_TABSIZE_8
+        END
+        MENUITEM SEPARATOR
+        MENUITEM "&Syntax Highlighting",      IDM_SETTINGS_SYNTAX, CHECKED
+    END
+END
+
+IDR_ACCEL ACCELERATORS
+BEGIN
+    "N", IDM_FILE_NEW,          VIRTKEY, CONTROL
+    "O", IDM_FILE_OPEN,         VIRTKEY, CONTROL
+    "S", IDM_FILE_SAVE,         VIRTKEY, CONTROL
+    "Z", IDM_EDIT_UNDO,         VIRTKEY, CONTROL
+    "Y", IDM_EDIT_REDO,         VIRTKEY, CONTROL
+    "X", IDM_EDIT_CUT,          VIRTKEY, CONTROL
+    "C", IDM_EDIT_COPY,         VIRTKEY, CONTROL
+    "V", IDM_EDIT_PASTE,        VIRTKEY, CONTROL
+    "A", IDM_EDIT_SELECTALL,    VIRTKEY, CONTROL
+    "F", IDM_EDIT_FIND,         VIRTKEY, CONTROL
+    "H", IDM_EDIT_REPLACE,      VIRTKEY, CONTROL
+    "G", IDM_EDIT_GOTO,         VIRTKEY, CONTROL
+    VK_TAB, IDM_EDIT_INDENT,    VIRTKEY
+    VK_TAB, IDM_EDIT_UNINDENT,  VIRTKEY, SHIFT
+END
+
+IDD_FIND DIALOGEX 0, 0, 240, 74
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Find"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "Find what:", -1, 8, 10, 48, 10
+    EDITTEXT        IDC_FIND_TEXT, 60, 8, 114, 14, ES_AUTOHSCROLL
+    AUTOCHECKBOX    "Match case", IDC_FIND_MATCHCASE, 60, 28, 80, 12
+    DEFPUSHBUTTON   "Find Next", IDC_FIND_NEXT, 180, 8, 52, 14
+    PUSHBUTTON      "Find Prev", IDC_FIND_PREV, 180, 26, 52, 14
+    PUSHBUTTON      "Close", IDCANCEL, 180, 44, 52, 14
+END
+
+IDD_REPLACE DIALOGEX 0, 0, 256, 94
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Replace"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "Find what:", -1, 8, 10, 52, 10
+    EDITTEXT        IDC_REPLACE_FIND, 64, 8, 124, 14, ES_AUTOHSCROLL
+    LTEXT           "Replace with:", -1, 8, 28, 52, 10
+    EDITTEXT        IDC_REPLACE_WITH, 64, 26, 124, 14, ES_AUTOHSCROLL
+    AUTOCHECKBOX    "Match case", IDC_REPLACE_MATCHCASE, 64, 46, 80, 12
+    DEFPUSHBUTTON   "Find Next", IDC_REPLACE_NEXT, 194, 8, 54, 14
+    PUSHBUTTON      "Find Prev", IDC_REPLACE_PREV, 194, 26, 54, 14
+    PUSHBUTTON      "Replace", IDC_REPLACE_ONE, 194, 44, 54, 14
+    PUSHBUTTON      "Replace All", IDC_REPLACE_ALL, 194, 62, 54, 14
+    PUSHBUTTON      "Close", IDCANCEL, 194, 78, 54, 12
+END
+
+IDD_GOTO DIALOGEX 0, 0, 188, 62
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Go To Line:Column"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "Line[:Col]:", -1, 8, 12, 42, 10
+    EDITTEXT        IDC_GOTO_INPUT, 54, 10, 70, 14, ES_AUTOHSCROLL
+    DEFPUSHBUTTON   "Go To", IDOK, 130, 10, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 130, 28, 50, 14
+END
+```
 # Makefile
 ```
 # Classic MinGW32 Makefile for BTE Text Editor (GCC 6.3.0, -std=gnu99 -Os -s)
@@ -2189,6 +2653,7 @@ OBJ_DIR := obj
 SRCS := \
 	$(SRC_DIR)/main.c \
 	$(SRC_DIR)/model/document_model.c \
+	$(SRC_DIR)/view/dark_theme.c \
 	$(SRC_DIR)/view/editor_view.c \
 	$(SRC_DIR)/view/syntax_highlighter.c \
 	$(SRC_DIR)/controller/editor_controller.c
@@ -2221,7 +2686,7 @@ from pathlib import Path
 import os
 
 dir = "."
-wildcards = ["*.c", "*.h", "Makefile", "md.py"]
+wildcards = ["*.c", "*.h", "*.rc", "Makefile", "md.py"]
 
 root = Path(dir)
 matches: list[str] = []
@@ -2230,7 +2695,7 @@ for pattern in wildcards:
         if path.is_file():
             matches.append(str(path))
 
-fout = open("output.md","w")
+fout = open("project.md", "w")
 for file in matches:
 	fin = open(file, "r")
 	content = fin.read()

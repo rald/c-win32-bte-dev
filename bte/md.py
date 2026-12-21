@@ -2,7 +2,7 @@ from pathlib import Path
 import os
 
 dir = "."
-wildcards = ["*.c", "*.h", "Makefile", "md.py"]
+wildcards = ["*.c", "*.h", "*.rc", "Makefile", "md.py"]
 
 root = Path(dir)
 matches: list[str] = []
@@ -11,7 +11,7 @@ for pattern in wildcards:
         if path.is_file():
             matches.append(str(path))
 
-fout = open("output.md","w")
+fout = open("project.md", "w")
 for file in matches:
 	fin = open(file, "r")
 	content = fin.read()

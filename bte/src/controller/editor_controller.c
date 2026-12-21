@@ -1,5 +1,6 @@
 #include "editor_controller.h"
 #include "../view/syntax_highlighter.h"
+#include "../view/dark_theme.h"
 #include "../resource.h"
 #include <commdlg.h>
 #include <richedit.h>
@@ -167,7 +168,6 @@ static void parse_cmdline_target(const char *cmdLine, char *outPath, size_t path
     }
     token[ti] = '\0';
 
-    /* Optional trailing :line[:col] on the path token */
     char *colon1 = strrchr(token, ':');
     if (colon1 && colon1 > token + 1) {
         char *endp = NULL;
@@ -181,7 +181,6 @@ static void parse_cmdline_target(const char *cmdLine, char *outPath, size_t path
     strncpy(outPath, token, pathCap - 1);
     outPath[pathCap - 1] = '\0';
 
-    /* Optional separate +line or line:col argument */
     while (*p == ' ' || *p == '\t') p++;
     if (*p != '\0') {
         int line = 0, col = 0;
@@ -233,6 +232,13 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
     BteSettings *settings = self->model ? self->model->vptr->getSettings(self->model) : NULL;
 
     switch (msg) {
+        case WM_ERASEBKGND: {
+            HDC hdc = (HDC)wParam;
+            RECT rc;
+            GetClientRect(hwnd, &rc);
+            FillRect(hdc, &rc, bte_dark_get_surface_brush());
+            return 1;
+        }
         case WM_MEASUREITEM: {
             LPMEASUREITEMSTRUCT mis = (LPMEASUREITEMSTRUCT)lParam;
             if (mis && mis->CtlType == ODT_MENU) {
@@ -245,14 +251,16 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
                 HDC hdc = GetDC(hwnd);
                 HFONT hFont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
                 HFONT hOld = hFont ? (HFONT)SelectObject(hdc, hFont) : NULL;
-                int nameW = 120;
+                int nameW = 100;
                 int accelW = 0;
+                bool hasTab = false;
                 if (label && hdc) {
                     const char *tab = strchr(label, '\t');
                     char cleanName[256];
                     char cleanAccel[128];
                     SIZE sz = { 0, 0 };
                     if (tab) {
+                        hasTab = true;
                         int nameLen = (int)(tab - label);
                         strip_mnemonics_copy(label, nameLen, cleanName, sizeof(cleanName));
                         if (cleanName[0] != '\0') {
@@ -272,9 +280,14 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
                 }
                 if (hOld) SelectObject(hdc, hOld);
                 if (hdc) ReleaseDC(hwnd, hdc);
-                mis->itemWidth = nameW + (accelW > 0 ? (accelW + 76) : 56);
-                if (mis->itemWidth < 160) mis->itemWidth = 160;
-                mis->itemHeight = 24;
+                if (hasTab) {
+                    mis->itemWidth = nameW + accelW + 76;
+                    if (mis->itemWidth < 180) mis->itemWidth = 180;
+                } else {
+                    mis->itemWidth = nameW + 24;
+                    if (mis->itemWidth < 40) mis->itemWidth = 40;
+                }
+                mis->itemHeight = 22;
                 return TRUE;
             }
             break;
@@ -282,7 +295,69 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
         case WM_DRAWITEM: {
             LPDRAWITEMSTRUCT dis = (LPDRAWITEMSTRUCT)lParam;
             if (dis && dis->CtlType == ODT_MENU) {
-                return DefWindowProcA(hwnd, msg, wParam, lParam);
+                HDC hdc = dis->hDC;
+                RECT rc = dis->rcItem;
+                bool selected = (dis->itemState & (ODS_SELECTED | ODS_HOTLIGHT)) != 0;
+                bool disabled = (dis->itemState & (ODS_DISABLED | ODS_GRAYED)) != 0;
+                bool checked  = (dis->itemState & ODS_CHECKED) != 0;
+
+                HBRUSH br = selected ? CreateSolidBrush(BTE_DARK_HOVER) : bte_dark_get_surface_brush();
+                FillRect(hdc, &rc, br);
+                if (selected) DeleteObject(br);
+
+                if (dis->itemData == 1) {
+                    int y = (rc.top + rc.bottom) / 2;
+                    HPEN pen = CreatePen(PS_SOLID, 1, BTE_DARK_BORDER);
+                    HPEN oldPen = (HPEN)SelectObject(hdc, pen);
+                    MoveToEx(hdc, rc.left + 8, y, NULL);
+                    LineTo(hdc, rc.right - 8, y);
+                    SelectObject(hdc, oldPen);
+                    DeleteObject(pen);
+                    return TRUE;
+                }
+
+                const char *label = (const char *)(ULONG_PTR)dis->itemData;
+                if (label) {
+                    HFONT hFont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+                    HFONT hOldFont = hFont ? (HFONT)SelectObject(hdc, hFont) : NULL;
+                    SetBkMode(hdc, TRANSPARENT);
+                    SetTextColor(hdc, disabled ? BTE_DARK_TEXT_DIM : BTE_DARK_TEXT);
+
+                    DWORD dtFlags = DT_SINGLELINE | DT_VCENTER;
+                    if (dis->itemState & ODS_NOACCEL) dtFlags |= DT_HIDEPREFIX;
+
+                    const char *tab = strchr(label, '\t');
+                    if (tab) {
+                        RECT rcName = rc;
+                        rcName.left += 22;
+                        rcName.right -= 12;
+                        char nameBuf[256];
+                        int nameLen = (int)(tab - label);
+                        if (nameLen >= (int)sizeof(nameBuf)) nameLen = (int)sizeof(nameBuf) - 1;
+                        memcpy(nameBuf, label, (size_t)nameLen);
+                        nameBuf[nameLen] = '\0';
+                        DrawTextA(hdc, nameBuf, -1, &rcName, dtFlags | DT_LEFT);
+
+                        RECT rcAccel = rc;
+                        rcAccel.right -= 16;
+                        DrawTextA(hdc, tab + 1, -1, &rcAccel, dtFlags | DT_RIGHT | DT_NOPREFIX);
+                    } else {
+                        RECT rcText = rc;
+                        rcText.left += (checked ? 22 : 10);
+                        rcText.right -= 8;
+                        DrawTextA(hdc, label, -1, &rcText, dtFlags | DT_LEFT);
+                    }
+
+                    if (checked) {
+                        RECT rcChk = rc;
+                        rcChk.left += 4;
+                        rcChk.right = rc.left + 20;
+                        DrawTextA(hdc, "v", -1, &rcChk, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+                    }
+
+                    if (hOldFont) SelectObject(hdc, hOldFont);
+                }
+                return TRUE;
             }
             break;
         }
@@ -461,6 +536,7 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
             return 0;
 
         case WM_DESTROY:
+            bte_dark_cleanup();
             PostQuitMessage(0);
             return 0;
     }

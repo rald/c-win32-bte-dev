@@ -1,4 +1,5 @@
 #include "syntax_highlighter.h"
+#include "dark_theme.h"
 #include <richedit.h>
 #include <ctype.h>
 #include <stdlib.h>
@@ -85,7 +86,7 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
     GETTEXTEX gtx;
     memset(&gtx, 0, sizeof(gtx));
     int len = GetWindowTextLengthA(hwndEdit);
-    if (len <= 0 || len > 512 * 1024) return; /* Cap for responsiveness */
+    if (len <= 0 || len > 512 * 1024) return;
 
     size_t bufCap = (size_t)len * 2 + 4;
     char *text = (char *)malloc(bufCap);
@@ -103,7 +104,6 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
         }
     }
 
-    /* Map byte offsets in `text` (which may contain \r\n) to RichEdit character indices */
     long *cpMap = (long *)malloc(((size_t)got + 1) * sizeof(long));
     if (!cpMap) {
         free(text);
@@ -113,7 +113,6 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
     for (int idx = 0; idx < got; idx++) {
         cpMap[idx] = cp;
         if (text[idx] == '\r' && idx + 1 < got && text[idx + 1] == '\n') {
-            /* RichEdit 2.0 treats CRLF as 1 character in EM_EXSETSEL */
             cpMap[idx + 1] = cp;
             idx++;
             cp++;
@@ -132,12 +131,12 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
 
     SendMessage(hwndEdit, WM_SETREDRAW, FALSE, 0);
 
-    const COLORREF colDefault = GetSysColor(COLOR_WINDOWTEXT);
-    const COLORREF colComment = RGB(0, 128, 0);
-    const COLORREF colString  = RGB(163, 21, 21);
-    const COLORREF colNumber  = RGB(0, 128, 128);
-    const COLORREF colKeyword = RGB(0, 0, 255);
-    const COLORREF colPreproc = RGB(128, 0, 128);
+    const COLORREF colDefault = BTE_DARK_TEXT;
+    const COLORREF colComment = RGB(106, 153, 85);
+    const COLORREF colString  = RGB(206, 145, 120);
+    const COLORREF colNumber  = RGB(181, 206, 168);
+    const COLORREF colKeyword = RGB(86, 156, 214);
+    const COLORREF colPreproc = RGB(197, 134, 192);
 
     apply_color_range(hwndEdit, 0, cpMap[got], colDefault, hFont);
 
@@ -155,7 +154,6 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
             continue;
         }
 
-        /* Line comment */
         if (c == '/' && i + 1 < got && text[i + 1] == '/') {
             int start = i;
             i += 2;
@@ -165,7 +163,6 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
             continue;
         }
 
-        /* Block comment */
         if (c == '/' && i + 1 < got && text[i + 1] == '*') {
             int start = i;
             i += 2;
@@ -177,7 +174,6 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
             continue;
         }
 
-        /* Preprocessor directive */
         if (lineStart && c == '#') {
             int start = i;
             while (i < got && text[i] != '\n' && text[i] != '\r') {
@@ -192,7 +188,6 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
             continue;
         }
 
-        /* String or char literal */
         if (c == '"' || c == '\'') {
             char quote = c;
             int start = i;
@@ -210,7 +205,6 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
             continue;
         }
 
-        /* Numbers */
         if (isdigit((unsigned char)c) || (c == '.' && i + 1 < got && isdigit((unsigned char)text[i + 1]))) {
             int start = i;
             if (c == '0' && i + 1 < got && (text[i + 1] == 'x' || text[i + 1] == 'X')) {
@@ -228,7 +222,6 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
             continue;
         }
 
-        /* Identifiers / keywords */
         if (is_ident_start(c)) {
             int start = i;
             i++;
@@ -269,7 +262,7 @@ void bte_syntax_clear_richedit(HWND hwndEdit, HFONT hFont) {
 
     SendMessage(hwndEdit, WM_SETREDRAW, FALSE, 0);
 
-    COLORREF colDefault = GetSysColor(COLOR_WINDOWTEXT);
+    COLORREF colDefault = BTE_DARK_TEXT;
     if (len > 0) {
         apply_color_range(hwndEdit, 0, len, colDefault, hFont);
     }
