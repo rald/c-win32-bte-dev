@@ -67,5 +67,6 @@ BteDocumentModel *bte_document_model_new(void) {
     m->settings.insertTabsAsSpaces = false;
     m->settings.tabSize = 4;
     m->settings.syntaxHighlighting = true;
+    m->settings.autoIndent = true;
     return m;
 }

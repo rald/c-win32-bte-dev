@@ -110,6 +110,65 @@ static LRESULT CALLBACK bte_edit_subclass_proc(HWND hwnd, UINT msg, WPARAM wPara
         }
     }
 
+    if ((msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN) && self) {
+        if (GetFocus() != hwnd) {
+            SetFocus(hwnd);
+        }
+    }
+    if (msg == WM_KEYDOWN && wParam == VK_RETURN && self && self->controller) {
+        BOOL ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        BOOL alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+        if (!ctrl && !alt) {
+            struct {
+                BteObject base;
+                const void *vptr;
+                HINSTANCE hInstance;
+                HACCEL hAccel;
+                BteDocumentModel *model;
+            } *ctrlHdr = (void *)self->controller;
+            BteSettings *st = (ctrlHdr->model && ctrlHdr->model->vptr)
+                ? ctrlHdr->model->vptr->getSettings(ctrlHdr->model)
+                : NULL;
+            if (st && st->autoIndent) {
+                CHARRANGE cr = { 0, 0 };
+                SendMessage(hwnd, EM_EXGETSEL, 0, (LPARAM)&cr);
+                long line = (long)SendMessage(hwnd, EM_EXLINEFROMCHAR, 0, cr.cpMin);
+                long lineStart = (long)SendMessage(hwnd, EM_LINEINDEX, line, 0);
+                if (lineStart < 0) lineStart = 0;
+                char lineBuf[256];
+                WORD maxLen = (WORD)(sizeof(lineBuf) - 1);
+                memcpy(lineBuf, &maxLen, sizeof(maxLen));
+                LRESULT lineLen = SendMessageA(hwnd, EM_GETLINE, (WPARAM)line, (LPARAM)lineBuf);
+                long cursorCol = cr.cpMin - lineStart;
+                char insertBuf[260];
+                insertBuf[0] = '\r';
+                insertBuf[1] = '\n';
+                int insLen = 2;
+                if (lineLen > 0) {
+                    long limit = (cursorCol >= 0 && cursorCol < lineLen) ? cursorCol : lineLen;
+                    for (long i = 0; i < limit && insLen + 1 < (int)sizeof(insertBuf); i++) {
+                        if (lineBuf[i] == ' ' || lineBuf[i] == '\t') {
+                            insertBuf[insLen++] = lineBuf[i];
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                insertBuf[insLen] = '\0';
+                SendMessageA(hwnd, EM_REPLACESEL, TRUE, (LPARAM)insertBuf);
+                SendMessage(hwnd, EM_SCROLLCARET, 0, 0);
+                return 0;
+            }
+        }
+    }
+    if (msg == WM_PASTE && self && self->hwndMain) {
+        LRESULT res = self->origEditProc
+            ? CallWindowProcA(self->origEditProc, hwnd, msg, wParam, lParam)
+            : DefWindowProcA(hwnd, msg, wParam, lParam);
+        SetTimer(self->hwndMain, 1, 30, NULL);
+        return res;
+    }
+
     if (self && self->origEditProc) {
         return CallWindowProcA(self->origEditProc, hwnd, msg, wParam, lParam);
     }
@@ -171,6 +230,8 @@ static HWND recreate_richedit(BteEditorView *self, bool wordWrap) {
         }
         SetWindowLongPtrA(newEdit, GWLP_USERDATA, (LONG_PTR)self);
         self->origEditProc = (WNDPROC)SetWindowLongPtrA(newEdit, GWLP_WNDPROC, (LONG_PTR)bte_edit_subclass_proc);
+        SendMessage(newEdit, EM_SETUNDOLIMIT, 100, 0);
+        SendMessage(newEdit, EM_EMPTYUNDOBUFFER, 0, 0);
         SendMessage(newEdit, EM_SETEVENTMASK, 0, ENM_CHANGE | ENM_SELCHANGE);
         SendMessage(newEdit, EM_SETMODIFY, FALSE, 0);
     }
@@ -351,6 +412,13 @@ static void view_sync_menu_checks_for_file(BteEditorView *self, const BteSetting
     CheckMenuItem(hMenu, IDM_SETTINGS_STATUSBAR, MF_BYCOMMAND | (settings->statusBar ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(hMenu, IDM_SETTINGS_WORDWRAP, MF_BYCOMMAND | (settings->wordWrap ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(hMenu, IDM_SETTINGS_TABSTOSPACES, MF_BYCOMMAND | (settings->insertTabsAsSpaces ? MF_CHECKED : MF_UNCHECKED));
+    if (GetMenuState(hMenu, IDM_SETTINGS_AUTOINDENT, MF_BYCOMMAND) == (UINT)-1) {
+        HMENU hSettings = GetSubMenu(hMenu, 2);
+        if (hSettings) {
+            AppendMenuA(hSettings, MF_STRING, IDM_SETTINGS_AUTOINDENT, "&Auto-Indent");
+        }
+    }
+    CheckMenuItem(hMenu, IDM_SETTINGS_AUTOINDENT, MF_BYCOMMAND | (settings->autoIndent ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(hMenu, IDM_SETTINGS_TABSIZE_2, MF_BYCOMMAND | (settings->tabSize == 2 ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(hMenu, IDM_SETTINGS_TABSIZE_4, MF_BYCOMMAND | (settings->tabSize == 4 ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(hMenu, IDM_SETTINGS_TABSIZE_8, MF_BYCOMMAND | (settings->tabSize == 8 ? MF_CHECKED : MF_UNCHECKED));
@@ -387,6 +455,7 @@ static bool view_load_file(BteEditorView *self, const char *path) {
     es.pfnCallback = edit_stream_in;
     SendMessage(self->hwndEdit, EM_STREAMIN, SF_TEXT, (LPARAM)&es);
     CloseHandle(hFile);
+    SendMessage(self->hwndEdit, EM_EMPTYUNDOBUFFER, 0, 0);
     SendMessage(self->hwndEdit, EM_SETMODIFY, FALSE, 0);
     if (ctx.ok && self->hwndEdit) {
         SetFocus(self->hwndEdit);
@@ -413,6 +482,7 @@ static bool view_save_file(BteEditorView *self, const char *path) {
 
 static void view_set_text(BteEditorView *self, const char *text) {
     SetWindowTextA(self->hwndEdit, text ? text : "");
+    SendMessage(self->hwndEdit, EM_EMPTYUNDOBUFFER, 0, 0);
     SendMessage(self->hwndEdit, EM_SETMODIFY, FALSE, 0);
 }
 

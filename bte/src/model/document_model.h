@@ -14,6 +14,7 @@ typedef struct BteSettings {
     bool insertTabsAsSpaces;
     int  tabSize;
     bool syntaxHighlighting;
+    bool autoIndent;
 } BteSettings;
 
 typedef struct BteDocumentModel BteDocumentModel;

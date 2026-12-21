@@ -286,6 +286,26 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
             }
             break;
         }
+        case WM_ACTIVATE:
+            if (LOWORD(wParam) == WA_ACTIVE || LOWORD(wParam) == WA_CLICKACTIVE) {
+                HWND targetEdit = self->view ? self->view->vptr->getRichEdit(self->view) : NULL;
+                if (targetEdit && IsWindow(targetEdit)) {
+                    SetFocus(targetEdit);
+                    PostMessage(hwnd, WM_APP + 100, 0, (LPARAM)targetEdit);
+                }
+            }
+            break;
+
+        case WM_SETFOCUS:
+        case WM_LBUTTONDOWN: {
+            HWND targetEdit = self->view ? self->view->vptr->getRichEdit(self->view) : NULL;
+            if (targetEdit && IsWindow(targetEdit)) {
+                SetFocus(targetEdit);
+                return 0;
+            }
+            break;
+        }
+
         case WM_SIZE:
             if (self->view) self->view->vptr->layout(self->view);
             InvalidateRect(hwnd, NULL, TRUE);
@@ -332,8 +352,18 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
                 case IDM_FILE_SAVEAS:  cmd_file_save_as(self); return 0;
                 case IDM_FILE_EXIT:    PostMessage(hwnd, WM_CLOSE, 0, 0); return 0;
 
-                case IDM_EDIT_UNDO:      SendMessage(edit, EM_UNDO, 0, 0); return 0;
-                case IDM_EDIT_REDO:      SendMessage(edit, EM_REDO, 0, 0); return 0;
+                case IDM_EDIT_UNDO:
+                    if (edit && SendMessage(edit, EM_CANUNDO, 0, 0)) {
+                        SendMessage(edit, EM_UNDO, 0, 0);
+                        SetFocus(edit);
+                    }
+                    return 0;
+                case IDM_EDIT_REDO:
+                    if (edit && SendMessage(edit, EM_CANREDO, 0, 0)) {
+                        SendMessage(edit, EM_REDO, 0, 0);
+                        SetFocus(edit);
+                    }
+                    return 0;
                 case IDM_EDIT_CUT:       SendMessage(edit, WM_CUT, 0, 0); return 0;
                 case IDM_EDIT_COPY:      SendMessage(edit, WM_COPY, 0, 0); return 0;
                 case IDM_EDIT_PASTE:     SendMessage(edit, WM_PASTE, 0, 0); return 0;
@@ -384,6 +414,10 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
                     return 0;
                 case IDM_SETTINGS_TABSTOSPACES:
                     settings->insertTabsAsSpaces = !settings->insertTabsAsSpaces;
+                    self->view->vptr->syncMenuChecks(self->view, settings);
+                    return 0;
+                case IDM_SETTINGS_AUTOINDENT:
+                    settings->autoIndent = !settings->autoIndent;
                     self->view->vptr->syncMenuChecks(self->view, settings);
                     return 0;
                 case IDM_SETTINGS_TABSIZE_2:
