@@ -17,8 +17,4 @@ for file in matches:
 	content = fin.read()
 	ext = os.path.splitext(file)[1].lstrip(".")
 	fout.write(f"# {file}\n")
-	fout.write(f"```{ext}\n")
-	fout.write(f"{content}")
-	fout.write(f"```\n")
-	fin.close()
-fout.close()
+	fout.write(f"

@@ -8,7 +8,7 @@ BEGIN
         MENUITEM "&New\tCtrl+N",              IDM_FILE_NEW
         MENUITEM "&Open...\tCtrl+O",           IDM_FILE_OPEN
         MENUITEM "&Save\tCtrl+S",              IDM_FILE_SAVE
-        MENUITEM "Save &As...",                 IDM_FILE_SAVEAS
+        MENUITEM "Save &As...\tCtrl+Shift+S",    IDM_FILE_SAVEAS
         MENUITEM SEPARATOR
         MENUITEM "E&xit\tAlt+F4",              IDM_FILE_EXIT
     END
@@ -23,6 +23,8 @@ BEGIN
         MENUITEM "Select &All\tCtrl+A",        IDM_EDIT_SELECTALL
         MENUITEM SEPARATOR
         MENUITEM "&Find...\tCtrl+F",           IDM_EDIT_FIND
+        MENUITEM "Find &Next\tF3",              IDM_EDIT_FINDNEXT
+        MENUITEM "Find &Previous\tShift+F3",   IDM_EDIT_FINDPREV
         MENUITEM "&Replace...\tCtrl+H",        IDM_EDIT_REPLACE
         MENUITEM SEPARATOR
         MENUITEM "&Go To Line:Column...\tCtrl+G", IDM_EDIT_GOTO
@@ -63,6 +65,9 @@ BEGIN
     "F", IDM_EDIT_FIND,         VIRTKEY, CONTROL
     "H", IDM_EDIT_REPLACE,      VIRTKEY, CONTROL
     "G", IDM_EDIT_GOTO,         VIRTKEY, CONTROL
+    "S", IDM_FILE_SAVEAS,       VIRTKEY, CONTROL, SHIFT
+    VK_F3, IDM_EDIT_FINDNEXT,   VIRTKEY
+    VK_F3, IDM_EDIT_FINDPREV,   VIRTKEY, SHIFT
     VK_TAB, IDM_EDIT_INDENT,    VIRTKEY
     VK_TAB, IDM_EDIT_UNINDENT,  VIRTKEY, SHIFT
 END
