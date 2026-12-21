@@ -321,8 +321,13 @@ static void view_apply_settings(BteEditorView *self, const BteSettings *settings
         } *ctrlHdr = (void *)self->controller;
         if (ctrlHdr->model && ctrlHdr->model->vptr) {
             const char *curPath = ctrlHdr->model->vptr->getPath(ctrlHdr->model);
-            self->vptr->highlightSyntax(self, curPath, settings);
-            self->vptr->syncMenuChecksForFile(self, settings, curPath);
+            BteSettings *mutSettings = ctrlHdr->model->vptr->getSettings(ctrlHdr->model);
+            if (mutSettings && bte_syntax_is_c_like(curPath)) {
+                mutSettings->syntaxHighlighting = true;
+            }
+            const BteSettings *effSettings = mutSettings ? mutSettings : settings;
+            self->vptr->syncMenuChecksForFile(self, effSettings, curPath);
+            self->vptr->highlightSyntax(self, curPath, effSettings);
         }
     }
 }
@@ -343,7 +348,20 @@ static void view_sync_menu_checks_for_file(BteEditorView *self, const BteSetting
 }
 
 static void view_sync_menu_checks(BteEditorView *self, const BteSettings *settings) {
-    view_sync_menu_checks_for_file(self, settings, NULL);
+    const char *curPath = NULL;
+    if (self && self->controller) {
+        struct {
+            BteObject base;
+            const void *vptr;
+            HINSTANCE hInstance;
+            HACCEL hAccel;
+            BteDocumentModel *model;
+        } *ctrlHdr = (void *)self->controller;
+        if (ctrlHdr->model && ctrlHdr->model->vptr) {
+            curPath = ctrlHdr->model->vptr->getPath(ctrlHdr->model);
+        }
+    }
+    view_sync_menu_checks_for_file(self, settings, curPath);
 }
 
 static bool view_load_file(BteEditorView *self, const char *path) {
