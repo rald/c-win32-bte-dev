@@ -6,7 +6,7 @@ TARGET  := bte.exe
 
 CFLAGS  := -std=gnu99 -Os -Wall -Wextra -Wno-unused-parameter -DWIN32_LEAN_AND_MEAN -D_WIN32_IE=0x0500
 LDFLAGS := -mwindows -s
-LIBS    := -lcomctl32 -lcomdlg32 -luser32 -lgdi32 -lshell32 -lole32
+LIBS    := -lcomctl32 -lcomdlg32 -luuid -lole32 -lshell32 -luser32 -lgdi32
 
 SRC_DIR := src
 OBJ_DIR := obj
@@ -14,7 +14,6 @@ OBJ_DIR := obj
 SRCS := \
 	$(SRC_DIR)/main.c \
 	$(SRC_DIR)/model/document_model.c \
-	$(SRC_DIR)/view/dark_theme.c \
 	$(SRC_DIR)/view/editor_view.c \
 	$(SRC_DIR)/view/syntax_highlighter.c \
 	$(SRC_DIR)/controller/editor_controller.c

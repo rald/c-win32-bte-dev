@@ -1,9 +1,12 @@
 #include "syntax_highlighter.h"
-#include "dark_theme.h"
 #include <richedit.h>
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifndef CFE_AUTOCOLOR
+#define CFE_AUTOCOLOR 0x40000000
+#endif
 
 static const char *g_c_keywords[] = {
     "auto", "break", "case", "char", "const", "continue", "default", "do",
@@ -52,7 +55,24 @@ static bool is_keyword(const char *tok, size_t len) {
     return false;
 }
 
-static void apply_color_range(HWND hwndEdit, long start, long end, COLORREF color, HFONT hFont) {
+static void populate_font_format(HWND hwndEdit, HFONT hFont, CHARFORMATA *cf) {
+    if (!hFont || !cf) return;
+    LOGFONTA lf;
+    if (GetObjectA(hFont, sizeof(lf), &lf) == sizeof(lf)) {
+        cf->dwMask |= CFM_FACE | CFM_SIZE;
+        strncpy(cf->szFaceName, lf.lfFaceName, LF_FACESIZE - 1);
+        cf->szFaceName[LF_FACESIZE - 1] = '\0';
+        HDC hdc = GetDC(hwndEdit);
+        int dpiY = hdc ? GetDeviceCaps(hdc, LOGPIXELSY) : 96;
+        if (hdc) ReleaseDC(hwndEdit, hdc);
+        int pt = (abs(lf.lfHeight) * 72) / (dpiY > 0 ? dpiY : 96);
+        if (pt < 6) pt = 9;
+        cf->yHeight = pt * 20;
+    }
+}
+
+static void apply_range_format(HWND hwndEdit, long start, long end,
+                               bool autoColor, COLORREF color, HFONT hFont) {
     if (end <= start) return;
     CHARRANGE cr = { start, end };
     SendMessage(hwndEdit, EM_EXSETSEL, 0, (LPARAM)&cr);
@@ -61,21 +81,8 @@ static void apply_color_range(HWND hwndEdit, long start, long end, COLORREF colo
     memset(&cf, 0, sizeof(cf));
     cf.cbSize = sizeof(cf);
     cf.dwMask = CFM_COLOR;
-    cf.crTextColor = color;
-    if (hFont) {
-        LOGFONTA lf;
-        if (GetObjectA(hFont, sizeof(lf), &lf) == sizeof(lf)) {
-            cf.dwMask |= CFM_FACE | CFM_SIZE;
-            strncpy(cf.szFaceName, lf.lfFaceName, LF_FACESIZE - 1);
-            cf.szFaceName[LF_FACESIZE - 1] = '\0';
-            HDC hdc = GetDC(hwndEdit);
-            int dpiY = hdc ? GetDeviceCaps(hdc, LOGPIXELSY) : 96;
-            if (hdc) ReleaseDC(hwndEdit, hdc);
-            int pt = (abs(lf.lfHeight) * 72) / (dpiY > 0 ? dpiY : 96);
-            if (pt < 6) pt = 9;
-            cf.yHeight = pt * 20;
-        }
-    }
+    cf.crTextColor = autoColor ? RGB(212, 212, 212) : color;
+    populate_font_format(hwndEdit, hFont, &cf);
     SendMessageA(hwndEdit, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
 }
 
@@ -131,14 +138,14 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
 
     SendMessage(hwndEdit, WM_SETREDRAW, FALSE, 0);
 
-    const COLORREF colDefault = BTE_DARK_TEXT;
     const COLORREF colComment = RGB(106, 153, 85);
     const COLORREF colString  = RGB(206, 145, 120);
     const COLORREF colNumber  = RGB(181, 206, 168);
     const COLORREF colKeyword = RGB(86, 156, 214);
     const COLORREF colPreproc = RGB(197, 134, 192);
 
-    apply_color_range(hwndEdit, 0, cpMap[got], colDefault, hFont);
+    SendMessageA(hwndEdit, EM_SETBKGNDCOLOR, 0, (LPARAM)RGB(30, 30, 30));
+    apply_range_format(hwndEdit, 0, cpMap[got], true, 0, hFont);
 
     int i = 0;
     bool lineStart = true;
@@ -158,7 +165,7 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
             int start = i;
             i += 2;
             while (i < got && text[i] != '\n' && text[i] != '\r') i++;
-            apply_color_range(hwndEdit, cpMap[start], cpMap[i], colComment, hFont);
+            apply_range_format(hwndEdit, cpMap[start], cpMap[i], false, colComment, hFont);
             lineStart = false;
             continue;
         }
@@ -169,7 +176,7 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
             while (i + 1 < got && !(text[i] == '*' && text[i + 1] == '/')) i++;
             if (i + 1 < got) i += 2;
             else i = got;
-            apply_color_range(hwndEdit, cpMap[start], cpMap[i], colComment, hFont);
+            apply_range_format(hwndEdit, cpMap[start], cpMap[i], false, colComment, hFont);
             lineStart = false;
             continue;
         }
@@ -183,7 +190,7 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
                 }
                 i++;
             }
-            apply_color_range(hwndEdit, cpMap[start], cpMap[i], colPreproc, hFont);
+            apply_range_format(hwndEdit, cpMap[start], cpMap[i], false, colPreproc, hFont);
             lineStart = false;
             continue;
         }
@@ -200,7 +207,7 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
                 i++;
             }
             if (i < got && text[i] == quote) i++;
-            apply_color_range(hwndEdit, cpMap[start], cpMap[i], colString, hFont);
+            apply_range_format(hwndEdit, cpMap[start], cpMap[i], false, colString, hFont);
             lineStart = false;
             continue;
         }
@@ -217,7 +224,7 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
                     i++;
                 }
             }
-            apply_color_range(hwndEdit, cpMap[start], cpMap[i], colNumber, hFont);
+            apply_range_format(hwndEdit, cpMap[start], cpMap[i], false, colNumber, hFont);
             lineStart = false;
             continue;
         }
@@ -227,7 +234,7 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
             i++;
             while (i < got && is_ident_part(text[i])) i++;
             if (is_keyword(text + start, (size_t)(i - start))) {
-                apply_color_range(hwndEdit, cpMap[start], cpMap[i], colKeyword, hFont);
+                apply_range_format(hwndEdit, cpMap[start], cpMap[i], false, colKeyword, hFont);
             }
             lineStart = false;
             continue;
@@ -262,30 +269,17 @@ void bte_syntax_clear_richedit(HWND hwndEdit, HFONT hFont) {
 
     SendMessage(hwndEdit, WM_SETREDRAW, FALSE, 0);
 
-    COLORREF colDefault = BTE_DARK_TEXT;
     if (len > 0) {
-        apply_color_range(hwndEdit, 0, len, colDefault, hFont);
+        apply_range_format(hwndEdit, 0, len, true, 0, hFont);
     }
 
+    SendMessageA(hwndEdit, EM_SETBKGNDCOLOR, 0, (LPARAM)RGB(30, 30, 30));
     CHARFORMATA cf;
     memset(&cf, 0, sizeof(cf));
     cf.cbSize = sizeof(cf);
     cf.dwMask = CFM_COLOR;
-    cf.crTextColor = colDefault;
-    if (hFont) {
-        LOGFONTA lf;
-        if (GetObjectA(hFont, sizeof(lf), &lf) == sizeof(lf)) {
-            cf.dwMask |= CFM_FACE | CFM_SIZE;
-            strncpy(cf.szFaceName, lf.lfFaceName, LF_FACESIZE - 1);
-            cf.szFaceName[LF_FACESIZE - 1] = '\0';
-            HDC hdc = GetDC(hwndEdit);
-            int dpiY = hdc ? GetDeviceCaps(hdc, LOGPIXELSY) : 96;
-            if (hdc) ReleaseDC(hwndEdit, hdc);
-            int pt = (abs(lf.lfHeight) * 72) / (dpiY > 0 ? dpiY : 96);
-            if (pt < 6) pt = 9;
-            cf.yHeight = pt * 20;
-        }
-    }
+    cf.crTextColor = RGB(212, 212, 212);
+    populate_font_format(hwndEdit, hFont, &cf);
     SendMessageA(hwndEdit, EM_SETCHARFORMAT, SCF_ALL, (LPARAM)&cf);
 
     SendMessage(hwndEdit, EM_EXSETSEL, 0, (LPARAM)&origSel);

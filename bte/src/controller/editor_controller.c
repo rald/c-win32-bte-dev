@@ -1,41 +1,226 @@
 #include "editor_controller.h"
 #include "../view/syntax_highlighter.h"
-#include "../view/dark_theme.h"
 #include "../resource.h"
 #include <commdlg.h>
 #include <richedit.h>
+#include <objbase.h>
+
+#ifndef COINIT_APARTMENTTHREADED
+#define COINIT_APARTMENTTHREADED 0x2
+#endif
+#ifndef COINIT_DISABLE_OLE1DDE
+#define COINIT_DISABLE_OLE1DDE 0x4
+#endif
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
-#ifndef ODS_HOTLIGHT
-#define ODS_HOTLIGHT 0x0040
-#endif
-#ifndef ODS_NOACCEL
-#define ODS_NOACCEL 0x0100
-#endif
-#ifndef DT_HIDEPREFIX
-#define DT_HIDEPREFIX 0x00100000
-#endif
+/* MinGW32 (GCC 6.3.0) headers often omit IFileDialog declarations; use dynamic shell32/comdlg32 + Explorer OFN */
+typedef struct BteComdlgFilterSpec {
+    LPCWSTR pszName;
+    LPCWSTR pszSpec;
+} BteComdlgFilterSpec;
 
-static void strip_mnemonics_copy(const char *src, int srcLen, char *dst, size_t dstCap) {
-    size_t di = 0;
-    int i = 0;
-    if (!src || !dst || dstCap == 0) {
-        if (dst && dstCap > 0) dst[0] = '\0';
-        return;
-    }
-    while (src[i] != '\0' && (srcLen < 0 || i < srcLen) && di + 1 < dstCap) {
-        if (src[i] == '&') {
-            if (src[i + 1] == '&') {
-                dst[di++] = '&';
-                i += 2;
-                continue;
+typedef enum BteSigdn {
+    BTE_SIGDN_FILESYSPATH = (int)0x80058000
+} BteSigdn;
+
+typedef enum BteFos {
+    BTE_FOS_OVERWRITEPROMPT = 0x2,
+    BTE_FOS_FORCEFILESYSTEM = 0x40,
+    BTE_FOS_PATHMUSTEXIST   = 0x800,
+    BTE_FOS_FILEMUSTEXIST   = 0x1000
+} BteFos;
+
+typedef struct BteShellItem BteShellItem;
+typedef struct BteShellItemVtbl {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(BteShellItem *, REFIID, void **);
+    ULONG   (STDMETHODCALLTYPE *AddRef)(BteShellItem *);
+    ULONG   (STDMETHODCALLTYPE *Release)(BteShellItem *);
+    HRESULT (STDMETHODCALLTYPE *BindToHandler)(BteShellItem *, void *, REFGUID, REFIID, void **);
+    HRESULT (STDMETHODCALLTYPE *GetParent)(BteShellItem *, BteShellItem **);
+    HRESULT (STDMETHODCALLTYPE *GetDisplayName)(BteShellItem *, BteSigdn, LPWSTR *);
+    HRESULT (STDMETHODCALLTYPE *GetAttributes)(BteShellItem *, ULONG, ULONG *);
+    HRESULT (STDMETHODCALLTYPE *Compare)(BteShellItem *, BteShellItem *, ULONG, int *);
+} BteShellItemVtbl;
+
+struct BteShellItem {
+    const BteShellItemVtbl *lpVtbl;
+};
+
+typedef struct BteFileDialog BteFileDialog;
+typedef struct BteFileDialogVtbl {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(BteFileDialog *, REFIID, void **);
+    ULONG   (STDMETHODCALLTYPE *AddRef)(BteFileDialog *);
+    ULONG   (STDMETHODCALLTYPE *Release)(BteFileDialog *);
+    HRESULT (STDMETHODCALLTYPE *Show)(BteFileDialog *, HWND);
+    HRESULT (STDMETHODCALLTYPE *SetFileTypes)(BteFileDialog *, UINT, const BteComdlgFilterSpec *);
+    HRESULT (STDMETHODCALLTYPE *SetFileTypeIndex)(BteFileDialog *, UINT);
+    HRESULT (STDMETHODCALLTYPE *GetFileTypeIndex)(BteFileDialog *, UINT *);
+    HRESULT (STDMETHODCALLTYPE *Advise)(BteFileDialog *, void *, DWORD *);
+    HRESULT (STDMETHODCALLTYPE *Unadvise)(BteFileDialog *, DWORD);
+    HRESULT (STDMETHODCALLTYPE *SetOptions)(BteFileDialog *, DWORD);
+    HRESULT (STDMETHODCALLTYPE *GetOptions)(BteFileDialog *, DWORD *);
+    HRESULT (STDMETHODCALLTYPE *SetDefaultFolder)(BteFileDialog *, BteShellItem *);
+    HRESULT (STDMETHODCALLTYPE *SetFolder)(BteFileDialog *, BteShellItem *);
+    HRESULT (STDMETHODCALLTYPE *GetFolder)(BteFileDialog *, BteShellItem **);
+    HRESULT (STDMETHODCALLTYPE *GetCurrentSelection)(BteFileDialog *, BteShellItem **);
+    HRESULT (STDMETHODCALLTYPE *SetFileName)(BteFileDialog *, LPCWSTR);
+    HRESULT (STDMETHODCALLTYPE *GetFileName)(BteFileDialog *, LPWSTR *);
+    HRESULT (STDMETHODCALLTYPE *SetTitle)(BteFileDialog *, LPCWSTR);
+    HRESULT (STDMETHODCALLTYPE *SetOkButtonLabel)(BteFileDialog *, LPCWSTR);
+    HRESULT (STDMETHODCALLTYPE *SetFileNameLabel)(BteFileDialog *, LPCWSTR);
+    HRESULT (STDMETHODCALLTYPE *GetResult)(BteFileDialog *, BteShellItem **);
+    HRESULT (STDMETHODCALLTYPE *AddPlace)(BteFileDialog *, BteShellItem *, int);
+    HRESULT (STDMETHODCALLTYPE *SetDefaultExtension)(BteFileDialog *, LPCWSTR);
+    HRESULT (STDMETHODCALLTYPE *Close)(BteFileDialog *, HRESULT);
+    HRESULT (STDMETHODCALLTYPE *SetClientGuid)(BteFileDialog *, REFGUID);
+    HRESULT (STDMETHODCALLTYPE *ClearClientData)(BteFileDialog *);
+    HRESULT (STDMETHODCALLTYPE *SetFilter)(BteFileDialog *, void *);
+} BteFileDialogVtbl;
+
+struct BteFileDialog {
+    const BteFileDialogVtbl *lpVtbl;
+};
+
+typedef HRESULT (WINAPI *PFN_SHCreateItemFromParsingName)(PCWSTR, void *, REFIID, void **);
+
+static const CLSID BTE_CLSID_FileOpenDialog = {0xDC1C5A9C, 0xE88A, 0x4DDE, {0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7}};
+static const CLSID BTE_CLSID_FileSaveDialog = {0xC0B4E2F3, 0xBA21, 0x4773, {0x8D, 0xBA, 0x33, 0x5E, 0xC9, 0x46, 0xEB, 0x8B}};
+static const IID   BTE_IID_IFileDialog      = {0x42F85136, 0xDB7E, 0x439C, {0x85, 0xF1, 0xE4, 0x07, 0x5D, 0x13, 0x5F, 0xC8}};
+static const IID   BTE_IID_IShellItem       = {0x43826D1E, 0xE718, 0x42EE, {0xBC, 0x55, 0xA1, 0xE2, 0x61, 0xC3, 0x7B, 0xFE}};
+
+static bool modern_file_dialog(HWND owner, bool isOpen, const char *title,
+                               const char *defaultExt, const char *initialPath,
+                               char *outPath, size_t outCap) {
+    if (!outPath || outCap == 0) return false;
+    outPath[0] = '\0';
+
+    HRESULT hrCo = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    bool shouldUninit = SUCCEEDED(hrCo);
+
+    HMODULE hShell32 = GetModuleHandleA("shell32.dll");
+    if (!hShell32) hShell32 = LoadLibraryA("shell32.dll");
+    PFN_SHCreateItemFromParsingName pfnCreateItem = hShell32
+        ? (PFN_SHCreateItemFromParsingName)GetProcAddress(hShell32, "SHCreateItemFromParsingName")
+        : NULL;
+
+    if (hrCo == S_OK || hrCo == S_FALSE || hrCo == RPC_E_CHANGED_MODE) {
+        const CLSID *clsid = isOpen ? &BTE_CLSID_FileOpenDialog : &BTE_CLSID_FileSaveDialog;
+        BteFileDialog *pfd = NULL;
+        HRESULT hr = CoCreateInstance(clsid, NULL, CLSCTX_INPROC_SERVER, &BTE_IID_IFileDialog, (void **)&pfd);
+        if (SUCCEEDED(hr) && pfd) {
+            DWORD opts = 0;
+            if (SUCCEEDED(pfd->lpVtbl->GetOptions(pfd, &opts))) {
+                opts |= BTE_FOS_FORCEFILESYSTEM | BTE_FOS_PATHMUSTEXIST;
+                if (isOpen) {
+                    opts |= BTE_FOS_FILEMUSTEXIST;
+                } else {
+                    opts |= BTE_FOS_OVERWRITEPROMPT;
+                }
+                pfd->lpVtbl->SetOptions(pfd, opts);
             }
-            i++;
-            continue;
+
+            static const BteComdlgFilterSpec rgSpec[] = {
+                { L"C/H Source Files (*.c;*.h)", L"*.c;*.h" },
+                { L"Text Files (*.txt)",          L"*.txt" },
+                { L"All Files (*.*)",             L"*.*" }
+            };
+            pfd->lpVtbl->SetFileTypes(pfd, (UINT)(sizeof(rgSpec) / sizeof(rgSpec[0])), rgSpec);
+            pfd->lpVtbl->SetFileTypeIndex(pfd, 1);
+
+            if (defaultExt && defaultExt[0] != '\0') {
+                WCHAR wExt[32] = {0};
+                MultiByteToWideChar(CP_ACP, 0, defaultExt, -1, wExt, 32);
+                pfd->lpVtbl->SetDefaultExtension(pfd, wExt);
+            }
+
+            if (title && title[0] != '\0') {
+                WCHAR wTitle[128] = {0};
+                MultiByteToWideChar(CP_ACP, 0, title, -1, wTitle, 128);
+                pfd->lpVtbl->SetTitle(pfd, wTitle);
+            }
+
+            if (initialPath && initialPath[0] != '\0') {
+                WCHAR wInit[MAX_PATH * 2] = {0};
+                if (MultiByteToWideChar(CP_ACP, 0, initialPath, -1, wInit, MAX_PATH * 2) > 0) {
+                    WCHAR *slash = wcsrchr(wInit, L'\\');
+                    WCHAR *fslash = wcsrchr(wInit, L'/');
+                    if (fslash && (!slash || fslash > slash)) slash = fslash;
+                    if (slash) {
+                        *slash = L'\0';
+                        if (pfnCreateItem) {
+                            BteShellItem *pFolder = NULL;
+                            if (SUCCEEDED(pfnCreateItem(wInit, NULL, &BTE_IID_IShellItem, (void **)&pFolder)) && pFolder) {
+                                pfd->lpVtbl->SetFolder(pfd, pFolder);
+                                pFolder->lpVtbl->Release(pFolder);
+                            }
+                        }
+                        if (!isOpen && slash[1] != L'\0') {
+                            pfd->lpVtbl->SetFileName(pfd, slash + 1);
+                        }
+                    } else if (!isOpen) {
+                        pfd->lpVtbl->SetFileName(pfd, wInit);
+                    }
+                }
+            }
+
+            hr = pfd->lpVtbl->Show(pfd, owner);
+            if (SUCCEEDED(hr)) {
+                BteShellItem *psi = NULL;
+                hr = pfd->lpVtbl->GetResult(pfd, &psi);
+                if (SUCCEEDED(hr) && psi) {
+                    PWSTR pszPath = NULL;
+                    hr = psi->lpVtbl->GetDisplayName(psi, BTE_SIGDN_FILESYSPATH, &pszPath);
+                    if (SUCCEEDED(hr) && pszPath) {
+                        int n = WideCharToMultiByte(CP_ACP, 0, pszPath, -1, outPath, (int)outCap, NULL, NULL);
+                        CoTaskMemFree(pszPath);
+                        psi->lpVtbl->Release(psi);
+                        pfd->lpVtbl->Release(pfd);
+                        if (shouldUninit) CoUninitialize();
+                        return n > 0;
+                    }
+                    psi->lpVtbl->Release(psi);
+                }
+                pfd->lpVtbl->Release(pfd);
+                if (shouldUninit) CoUninitialize();
+                return false;
+            }
+            pfd->lpVtbl->Release(pfd);
+            if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
+                if (shouldUninit) CoUninitialize();
+                return false;
+            }
         }
-        dst[di++] = src[i++];
     }
-    dst[di] = '\0';
+
+    if (shouldUninit) CoUninitialize();
+
+    /* Fallback to standard Explorer-style common dialog */
+    char path[MAX_PATH] = "";
+    if (initialPath && initialPath[0] != '\0') {
+        strncpy(path, initialPath, MAX_PATH - 1);
+        path[MAX_PATH - 1] = '\0';
+    }
+    OPENFILENAMEA ofn;
+    memset(&ofn, 0, sizeof(ofn));
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = owner;
+    ofn.lpstrTitle = title;
+    ofn.lpstrFilter = "C/H Source Files (*.c;*.h)\0*.c;*.h\0Text Files (*.txt)\0*.txt\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = path;
+    ofn.nMaxFile = MAX_PATH;
+    if (isOpen) {
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_HIDEREADONLY;
+        if (!GetOpenFileNameA(&ofn)) return false;
+    } else {
+        ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_HIDEREADONLY;
+        ofn.lpstrDefExt = defaultExt;
+        if (!GetSaveFileNameA(&ofn)) return false;
+    }
+    strncpy(outPath, path, outCap - 1);
+    outPath[outCap - 1] = '\0';
+    return true;
 }
 
 static bool confirm_discard_changes(BteEditorController *self) {
@@ -68,15 +253,9 @@ static void cmd_file_new(BteEditorController *self) {
 static void cmd_file_open(BteEditorController *self) {
     if (!confirm_discard_changes(self)) return;
     char path[MAX_PATH] = "";
-    OPENFILENAMEA ofn;
-    memset(&ofn, 0, sizeof(ofn));
-    ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner = self->view->vptr->getMainWnd(self->view);
-    ofn.lpstrFilter = "C/H Source Files (*.c;*.h)\0*.c;*.h\0Text Files (*.txt)\0*.txt\0All Files (*.*)\0*.*\0";
-    ofn.lpstrFile = path;
-    ofn.nMaxFile = MAX_PATH;
-    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
-    if (GetOpenFileNameA(&ofn)) {
+    const char *curPath = self->model->vptr->getPath(self->model);
+    HWND owner = self->view->vptr->getMainWnd(self->view);
+    if (modern_file_dialog(owner, true, "Open", NULL, curPath, path, sizeof(path))) {
         if (self->view->vptr->loadFile(self->view, path)) {
             self->model->vptr->setPath(self->model, path);
             self->model->vptr->setDirty(self->model, false);
@@ -95,17 +274,9 @@ static void cmd_file_open(BteEditorController *self) {
 
 static bool cmd_file_save_as(BteEditorController *self) {
     char path[MAX_PATH] = "";
-    strncpy(path, self->model->vptr->getPath(self->model), MAX_PATH - 1);
-    OPENFILENAMEA ofn;
-    memset(&ofn, 0, sizeof(ofn));
-    ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner = self->view->vptr->getMainWnd(self->view);
-    ofn.lpstrFilter = "C/H Source Files (*.c;*.h)\0*.c;*.h\0Text Files (*.txt)\0*.txt\0All Files (*.*)\0*.*\0";
-    ofn.lpstrFile = path;
-    ofn.nMaxFile = MAX_PATH;
-    ofn.Flags = OFN_OVERWRITEPROMPT;
-    ofn.lpstrDefExt = "c";
-    if (!GetSaveFileNameA(&ofn)) return false;
+    const char *curPath = self->model->vptr->getPath(self->model);
+    HWND owner = self->view->vptr->getMainWnd(self->view);
+    if (!modern_file_dialog(owner, false, "Save As", "c", curPath, path, sizeof(path))) return false;
     if (self->view->vptr->saveFile(self->view, path)) {
         self->model->vptr->setPath(self->model, path);
         self->model->vptr->setDirty(self->model, false);
@@ -120,7 +291,16 @@ static bool cmd_file_save_as(BteEditorController *self) {
 static void cmd_file_save(BteEditorController *self) {
     const char *path = self->model->vptr->getPath(self->model);
     if (!path || path[0] == '\0') {
-        cmd_file_save_as(self);
+        char newPath[MAX_PATH] = "";
+        HWND owner = self->view->vptr->getMainWnd(self->view);
+        if (!modern_file_dialog(owner, false, "Save", "c", NULL, newPath, sizeof(newPath))) return;
+        if (self->view->vptr->saveFile(self->view, newPath)) {
+            self->model->vptr->setPath(self->model, newPath);
+            self->model->vptr->setDirty(self->model, false);
+            self->view->vptr->updateTitle(self->view, newPath, false);
+            self->view->vptr->syncMenuChecksForFile(self->view, self->model->vptr->getSettings(self->model), newPath);
+            self->view->vptr->highlightSyntax(self->view, newPath, self->model->vptr->getSettings(self->model));
+        }
         return;
     }
     if (self->view->vptr->saveFile(self->view, path)) {
@@ -232,135 +412,6 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
     BteSettings *settings = self->model ? self->model->vptr->getSettings(self->model) : NULL;
 
     switch (msg) {
-        case WM_ERASEBKGND: {
-            HDC hdc = (HDC)wParam;
-            RECT rc;
-            GetClientRect(hwnd, &rc);
-            FillRect(hdc, &rc, bte_dark_get_surface_brush());
-            return 1;
-        }
-        case WM_MEASUREITEM: {
-            LPMEASUREITEMSTRUCT mis = (LPMEASUREITEMSTRUCT)lParam;
-            if (mis && mis->CtlType == ODT_MENU) {
-                if (mis->itemData == 1) {
-                    mis->itemWidth = 80;
-                    mis->itemHeight = 7;
-                    return TRUE;
-                }
-                const char *label = (const char *)(ULONG_PTR)mis->itemData;
-                HDC hdc = GetDC(hwnd);
-                HFONT hFont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
-                HFONT hOld = hFont ? (HFONT)SelectObject(hdc, hFont) : NULL;
-                int nameW = 100;
-                int accelW = 0;
-                bool hasTab = false;
-                if (label && hdc) {
-                    const char *tab = strchr(label, '\t');
-                    char cleanName[256];
-                    char cleanAccel[128];
-                    SIZE sz = { 0, 0 };
-                    if (tab) {
-                        hasTab = true;
-                        int nameLen = (int)(tab - label);
-                        strip_mnemonics_copy(label, nameLen, cleanName, sizeof(cleanName));
-                        if (cleanName[0] != '\0') {
-                            GetTextExtentPoint32A(hdc, cleanName, (int)strlen(cleanName), &sz);
-                            nameW = sz.cx;
-                        }
-                        strip_mnemonics_copy(tab + 1, -1, cleanAccel, sizeof(cleanAccel));
-                        if (cleanAccel[0] != '\0') {
-                            GetTextExtentPoint32A(hdc, cleanAccel, (int)strlen(cleanAccel), &sz);
-                            accelW = sz.cx;
-                        }
-                    } else {
-                        strip_mnemonics_copy(label, -1, cleanName, sizeof(cleanName));
-                        GetTextExtentPoint32A(hdc, cleanName, (int)strlen(cleanName), &sz);
-                        nameW = sz.cx;
-                    }
-                }
-                if (hOld) SelectObject(hdc, hOld);
-                if (hdc) ReleaseDC(hwnd, hdc);
-                if (hasTab) {
-                    mis->itemWidth = nameW + accelW + 76;
-                    if (mis->itemWidth < 180) mis->itemWidth = 180;
-                } else {
-                    mis->itemWidth = nameW + 24;
-                    if (mis->itemWidth < 40) mis->itemWidth = 40;
-                }
-                mis->itemHeight = 22;
-                return TRUE;
-            }
-            break;
-        }
-        case WM_DRAWITEM: {
-            LPDRAWITEMSTRUCT dis = (LPDRAWITEMSTRUCT)lParam;
-            if (dis && dis->CtlType == ODT_MENU) {
-                HDC hdc = dis->hDC;
-                RECT rc = dis->rcItem;
-                bool selected = (dis->itemState & (ODS_SELECTED | ODS_HOTLIGHT)) != 0;
-                bool disabled = (dis->itemState & (ODS_DISABLED | ODS_GRAYED)) != 0;
-                bool checked  = (dis->itemState & ODS_CHECKED) != 0;
-
-                HBRUSH br = selected ? CreateSolidBrush(BTE_DARK_HOVER) : bte_dark_get_surface_brush();
-                FillRect(hdc, &rc, br);
-                if (selected) DeleteObject(br);
-
-                if (dis->itemData == 1) {
-                    int y = (rc.top + rc.bottom) / 2;
-                    HPEN pen = CreatePen(PS_SOLID, 1, BTE_DARK_BORDER);
-                    HPEN oldPen = (HPEN)SelectObject(hdc, pen);
-                    MoveToEx(hdc, rc.left + 8, y, NULL);
-                    LineTo(hdc, rc.right - 8, y);
-                    SelectObject(hdc, oldPen);
-                    DeleteObject(pen);
-                    return TRUE;
-                }
-
-                const char *label = (const char *)(ULONG_PTR)dis->itemData;
-                if (label) {
-                    HFONT hFont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
-                    HFONT hOldFont = hFont ? (HFONT)SelectObject(hdc, hFont) : NULL;
-                    SetBkMode(hdc, TRANSPARENT);
-                    SetTextColor(hdc, disabled ? BTE_DARK_TEXT_DIM : BTE_DARK_TEXT);
-
-                    DWORD dtFlags = DT_SINGLELINE | DT_VCENTER;
-                    if (dis->itemState & ODS_NOACCEL) dtFlags |= DT_HIDEPREFIX;
-
-                    const char *tab = strchr(label, '\t');
-                    if (tab) {
-                        RECT rcName = rc;
-                        rcName.left += 22;
-                        rcName.right -= 12;
-                        char nameBuf[256];
-                        int nameLen = (int)(tab - label);
-                        if (nameLen >= (int)sizeof(nameBuf)) nameLen = (int)sizeof(nameBuf) - 1;
-                        memcpy(nameBuf, label, (size_t)nameLen);
-                        nameBuf[nameLen] = '\0';
-                        DrawTextA(hdc, nameBuf, -1, &rcName, dtFlags | DT_LEFT);
-
-                        RECT rcAccel = rc;
-                        rcAccel.right -= 16;
-                        DrawTextA(hdc, tab + 1, -1, &rcAccel, dtFlags | DT_RIGHT | DT_NOPREFIX);
-                    } else {
-                        RECT rcText = rc;
-                        rcText.left += (checked ? 22 : 10);
-                        rcText.right -= 8;
-                        DrawTextA(hdc, label, -1, &rcText, dtFlags | DT_LEFT);
-                    }
-
-                    if (checked) {
-                        RECT rcChk = rc;
-                        rcChk.left += 4;
-                        rcChk.right = rc.left + 20;
-                        DrawTextA(hdc, "v", -1, &rcChk, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
-                    }
-
-                    if (hOldFont) SelectObject(hdc, hOldFont);
-                }
-                return TRUE;
-            }
-            break;
-        }
         case WM_ACTIVATE:
             if (LOWORD(wParam) == WA_ACTIVE || LOWORD(wParam) == WA_CLICKACTIVE) {
                 HWND targetEdit = self->view ? self->view->vptr->getRichEdit(self->view) : NULL;
@@ -536,7 +587,6 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
             return 0;
 
         case WM_DESTROY:
-            bte_dark_cleanup();
             PostQuitMessage(0);
             return 0;
     }
