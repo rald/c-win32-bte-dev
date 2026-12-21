@@ -294,18 +294,20 @@ static void view_apply_settings(BteEditorView *self, const BteSettings *settings
     DWORD curStyle = (DWORD)GetWindowLongA(self->hwndEdit, GWL_STYLE);
     bool curWrap = ((curStyle & WS_HSCROLL) == 0);
     bool recreated = false;
+    CHARRANGE savedSel = { 0, 0 };
+    POINT savedScroll = { 0, 0 };
+    long savedTopLine = 0;
     if (curWrap != settings->wordWrap) {
-        CHARRANGE savedSel = { 0, 0 };
-        POINT savedScroll = { 0, 0 };
         if (self->hwndEdit) {
             SendMessage(self->hwndEdit, EM_EXGETSEL, 0, (LPARAM)&savedSel);
             SendMessage(self->hwndEdit, EM_GETSCROLLPOS, 0, (LPARAM)&savedScroll);
+            savedTopLine = (long)SendMessage(self->hwndEdit, EM_GETFIRSTVISIBLELINE, 0, 0);
         }
         recreate_richedit(self, settings->wordWrap);
         recreated = true;
         if (self->hwndEdit) {
+            SendMessage(self->hwndEdit, WM_SETREDRAW, FALSE, 0);
             SendMessage(self->hwndEdit, EM_EXSETSEL, 0, (LPARAM)&savedSel);
-            SendMessage(self->hwndEdit, EM_SETSCROLLPOS, 0, (LPARAM)&savedScroll);
         }
     }
     apply_tab_stops(self->hwndEdit, settings->tabSize);
@@ -329,6 +331,17 @@ static void view_apply_settings(BteEditorView *self, const BteSettings *settings
             self->vptr->syncMenuChecksForFile(self, effSettings, curPath);
             self->vptr->highlightSyntax(self, curPath, effSettings);
         }
+    }
+    if (recreated && self->hwndEdit) {
+        long curTopLine = (long)SendMessage(self->hwndEdit, EM_GETFIRSTVISIBLELINE, 0, 0);
+        if (savedTopLine > 0 && curTopLine != savedTopLine) {
+            SendMessage(self->hwndEdit, EM_LINESCROLL, 0, (LPARAM)(savedTopLine - curTopLine));
+        }
+        savedScroll.x = 0;
+        SendMessage(self->hwndEdit, EM_SETSCROLLPOS, 0, (LPARAM)&savedScroll);
+        SendMessage(self->hwndEdit, EM_EXSETSEL, 0, (LPARAM)&savedSel);
+        SendMessage(self->hwndEdit, WM_SETREDRAW, TRUE, 0);
+        InvalidateRect(self->hwndEdit, NULL, TRUE);
     }
 }
 
