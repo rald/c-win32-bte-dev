@@ -130,12 +130,12 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
 
     SendMessage(hwndEdit, WM_SETREDRAW, FALSE, 0);
 
-    const COLORREF colDefault = RGB(212, 212, 212);
-    const COLORREF colComment = RGB(106, 153, 85);
-    const COLORREF colString  = RGB(206, 145, 120);
-    const COLORREF colNumber  = RGB(181, 206, 168);
-    const COLORREF colKeyword = RGB(86, 156, 214);
-    const COLORREF colPreproc = RGB(197, 134, 192);
+    const COLORREF colDefault = GetSysColor(COLOR_WINDOWTEXT);
+    const COLORREF colComment = RGB(0, 128, 0);
+    const COLORREF colString  = RGB(163, 21, 21);
+    const COLORREF colNumber  = RGB(0, 128, 128);
+    const COLORREF colKeyword = RGB(0, 0, 255);
+    const COLORREF colPreproc = RGB(128, 0, 128);
 
     apply_color_range(hwndEdit, 0, cpMap[got], colDefault, hFont);
 
@@ -250,4 +250,49 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
 
     free(cpMap);
     free(text);
+}
+
+void bte_syntax_clear_richedit(HWND hwndEdit, HFONT hFont) {
+    if (!hwndEdit || !IsWindow(hwndEdit)) return;
+    int len = GetWindowTextLengthA(hwndEdit);
+    if (len < 0) return;
+
+    CHARRANGE origSel = { 0, 0 };
+    SendMessage(hwndEdit, EM_EXGETSEL, 0, (LPARAM)&origSel);
+    BOOL origMod = (SendMessage(hwndEdit, EM_GETMODIFY, 0, 0) != 0);
+    LRESULT origMask = SendMessage(hwndEdit, EM_SETEVENTMASK, 0, 0);
+
+    SendMessage(hwndEdit, WM_SETREDRAW, FALSE, 0);
+
+    COLORREF colDefault = GetSysColor(COLOR_WINDOWTEXT);
+    if (len > 0) {
+        apply_color_range(hwndEdit, 0, len, colDefault, hFont);
+    }
+
+    CHARFORMATA cf;
+    memset(&cf, 0, sizeof(cf));
+    cf.cbSize = sizeof(cf);
+    cf.dwMask = CFM_COLOR;
+    cf.crTextColor = colDefault;
+    if (hFont) {
+        LOGFONTA lf;
+        if (GetObjectA(hFont, sizeof(lf), &lf) == sizeof(lf)) {
+            cf.dwMask |= CFM_FACE | CFM_SIZE;
+            strncpy(cf.szFaceName, lf.lfFaceName, LF_FACESIZE - 1);
+            cf.szFaceName[LF_FACESIZE - 1] = '\0';
+            HDC hdc = GetDC(hwndEdit);
+            int dpiY = hdc ? GetDeviceCaps(hdc, LOGPIXELSY) : 96;
+            if (hdc) ReleaseDC(hwndEdit, hdc);
+            int pt = (abs(lf.lfHeight) * 72) / (dpiY > 0 ? dpiY : 96);
+            if (pt < 6) pt = 9;
+            cf.yHeight = pt * 20;
+        }
+    }
+    SendMessageA(hwndEdit, EM_SETCHARFORMAT, SCF_ALL, (LPARAM)&cf);
+
+    SendMessage(hwndEdit, EM_EXSETSEL, 0, (LPARAM)&origSel);
+    SendMessage(hwndEdit, EM_SETMODIFY, origMod ? TRUE : FALSE, 0);
+    SendMessage(hwndEdit, EM_SETEVENTMASK, 0, origMask);
+    SendMessage(hwndEdit, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(hwndEdit, NULL, TRUE);
 }

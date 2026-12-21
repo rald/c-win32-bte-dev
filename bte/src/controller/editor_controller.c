@@ -1,8 +1,41 @@
 #include "editor_controller.h"
+#include "../view/syntax_highlighter.h"
 #include "../resource.h"
 #include <commdlg.h>
 #include <richedit.h>
 #include <stdio.h>
+
+#ifndef ODS_HOTLIGHT
+#define ODS_HOTLIGHT 0x0040
+#endif
+#ifndef ODS_NOACCEL
+#define ODS_NOACCEL 0x0100
+#endif
+#ifndef DT_HIDEPREFIX
+#define DT_HIDEPREFIX 0x00100000
+#endif
+
+static void strip_mnemonics_copy(const char *src, int srcLen, char *dst, size_t dstCap) {
+    size_t di = 0;
+    int i = 0;
+    if (!src || !dst || dstCap == 0) {
+        if (dst && dstCap > 0) dst[0] = '\0';
+        return;
+    }
+    while (src[i] != '\0' && (srcLen < 0 || i < srcLen) && di + 1 < dstCap) {
+        if (src[i] == '&') {
+            if (src[i + 1] == '&') {
+                dst[di++] = '&';
+                i += 2;
+                continue;
+            }
+            i++;
+            continue;
+        }
+        dst[di++] = src[i++];
+    }
+    dst[di] = '\0';
+}
 
 static bool confirm_discard_changes(BteEditorController *self) {
     bool dirty = self->model->vptr->isDirty(self->model) || self->view->vptr->isModified(self->view);
@@ -27,6 +60,8 @@ static void cmd_file_new(BteEditorController *self) {
     self->view->vptr->setText(self->view, "");
     self->view->vptr->updateTitle(self->view, NULL, false);
     self->view->vptr->updateStatus(self->view);
+    self->view->vptr->syncMenuChecksForFile(self->view, self->model->vptr->getSettings(self->model), NULL);
+    self->view->vptr->highlightSyntax(self->view, NULL, self->model->vptr->getSettings(self->model));
 }
 
 static void cmd_file_open(BteEditorController *self) {
@@ -36,7 +71,7 @@ static void cmd_file_open(BteEditorController *self) {
     memset(&ofn, 0, sizeof(ofn));
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = self->view->vptr->getMainWnd(self->view);
-    ofn.lpstrFilter = "Text Files (*.txt)\0*.txt\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFilter = "C/H Source Files (*.c;*.h)\0*.c;*.h\0Text Files (*.txt)\0*.txt\0All Files (*.*)\0*.*\0";
     ofn.lpstrFile = path;
     ofn.nMaxFile = MAX_PATH;
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
@@ -46,6 +81,7 @@ static void cmd_file_open(BteEditorController *self) {
             self->model->vptr->setDirty(self->model, false);
             self->view->vptr->updateTitle(self->view, path, false);
             self->view->vptr->updateStatus(self->view);
+            self->view->vptr->syncMenuChecksForFile(self->view, self->model->vptr->getSettings(self->model), path);
             self->view->vptr->highlightSyntax(self->view, path, self->model->vptr->getSettings(self->model));
             HWND edit = self->view->vptr->getRichEdit(self->view);
             if (edit && IsWindow(edit)) {
@@ -63,16 +99,18 @@ static bool cmd_file_save_as(BteEditorController *self) {
     memset(&ofn, 0, sizeof(ofn));
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = self->view->vptr->getMainWnd(self->view);
-    ofn.lpstrFilter = "Text Files (*.txt)\0*.txt\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFilter = "C/H Source Files (*.c;*.h)\0*.c;*.h\0Text Files (*.txt)\0*.txt\0All Files (*.*)\0*.*\0";
     ofn.lpstrFile = path;
     ofn.nMaxFile = MAX_PATH;
     ofn.Flags = OFN_OVERWRITEPROMPT;
-    ofn.lpstrDefExt = "txt";
+    ofn.lpstrDefExt = "c";
     if (!GetSaveFileNameA(&ofn)) return false;
     if (self->view->vptr->saveFile(self->view, path)) {
         self->model->vptr->setPath(self->model, path);
         self->model->vptr->setDirty(self->model, false);
         self->view->vptr->updateTitle(self->view, path, false);
+        self->view->vptr->syncMenuChecksForFile(self->view, self->model->vptr->getSettings(self->model), path);
+        self->view->vptr->highlightSyntax(self->view, path, self->model->vptr->getSettings(self->model));
         return true;
     }
     return false;
@@ -100,6 +138,7 @@ static bool ctrl_init(BteEditorController *self, HINSTANCE hInstance) {
     self->view->vptr->applySettings(self->view, self->model->vptr->getSettings(self->model));
     self->view->vptr->updateTitle(self->view, NULL, false);
     self->view->vptr->updateStatus(self->view);
+    self->view->vptr->syncMenuChecksForFile(self->view, self->model->vptr->getSettings(self->model), NULL);
     return true;
 }
 
@@ -169,10 +208,12 @@ static void ctrl_open_from_cmdline(BteEditorController *self, const char *cmdLin
         self->model->vptr->setPath(self->model, path);
         self->model->vptr->setDirty(self->model, false);
         self->view->vptr->updateTitle(self->view, path, false);
+        self->view->vptr->syncMenuChecksForFile(self->view, self->model->vptr->getSettings(self->model), path);
         self->view->vptr->highlightSyntax(self->view, path, self->model->vptr->getSettings(self->model));
     } else {
         self->model->vptr->setPath(self->model, path);
         self->view->vptr->updateTitle(self->view, path, false);
+        self->view->vptr->syncMenuChecksForFile(self->view, self->model->vptr->getSettings(self->model), path);
     }
 
     if (line > 0) {
@@ -192,8 +233,62 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
     BteSettings *settings = self->model ? self->model->vptr->getSettings(self->model) : NULL;
 
     switch (msg) {
+        case WM_MEASUREITEM: {
+            LPMEASUREITEMSTRUCT mis = (LPMEASUREITEMSTRUCT)lParam;
+            if (mis && mis->CtlType == ODT_MENU) {
+                if (mis->itemData == 1) {
+                    mis->itemWidth = 80;
+                    mis->itemHeight = 7;
+                    return TRUE;
+                }
+                const char *label = (const char *)(ULONG_PTR)mis->itemData;
+                HDC hdc = GetDC(hwnd);
+                HFONT hFont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+                HFONT hOld = hFont ? (HFONT)SelectObject(hdc, hFont) : NULL;
+                int nameW = 120;
+                int accelW = 0;
+                if (label && hdc) {
+                    const char *tab = strchr(label, '\t');
+                    char cleanName[256];
+                    char cleanAccel[128];
+                    SIZE sz = { 0, 0 };
+                    if (tab) {
+                        int nameLen = (int)(tab - label);
+                        strip_mnemonics_copy(label, nameLen, cleanName, sizeof(cleanName));
+                        if (cleanName[0] != '\0') {
+                            GetTextExtentPoint32A(hdc, cleanName, (int)strlen(cleanName), &sz);
+                            nameW = sz.cx;
+                        }
+                        strip_mnemonics_copy(tab + 1, -1, cleanAccel, sizeof(cleanAccel));
+                        if (cleanAccel[0] != '\0') {
+                            GetTextExtentPoint32A(hdc, cleanAccel, (int)strlen(cleanAccel), &sz);
+                            accelW = sz.cx;
+                        }
+                    } else {
+                        strip_mnemonics_copy(label, -1, cleanName, sizeof(cleanName));
+                        GetTextExtentPoint32A(hdc, cleanName, (int)strlen(cleanName), &sz);
+                        nameW = sz.cx;
+                    }
+                }
+                if (hOld) SelectObject(hdc, hOld);
+                if (hdc) ReleaseDC(hwnd, hdc);
+                mis->itemWidth = nameW + (accelW > 0 ? (accelW + 76) : 56);
+                if (mis->itemWidth < 160) mis->itemWidth = 160;
+                mis->itemHeight = 24;
+                return TRUE;
+            }
+            break;
+        }
+        case WM_DRAWITEM: {
+            LPDRAWITEMSTRUCT dis = (LPDRAWITEMSTRUCT)lParam;
+            if (dis && dis->CtlType == ODT_MENU) {
+                return DefWindowProcA(hwnd, msg, wParam, lParam);
+            }
+            break;
+        }
         case WM_SIZE:
             if (self->view) self->view->vptr->layout(self->view);
+            InvalidateRect(hwnd, NULL, TRUE);
             return 0;
 
         case WM_APP + 100: {
@@ -304,13 +399,19 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
                     settings->tabSize = 8;
                     self->view->vptr->applySettings(self->view, settings);
                     return 0;
-                case IDM_SETTINGS_SYNTAX:
-                    settings->syntaxHighlighting = !settings->syntaxHighlighting;
-                    self->view->vptr->syncMenuChecks(self->view, settings);
-                    if (settings->syntaxHighlighting) {
-                        self->view->vptr->highlightSyntax(self->view, self->model->vptr->getPath(self->model), settings);
+                case IDM_SETTINGS_SYNTAX: {
+                    const char *curPath = self->model->vptr->getPath(self->model);
+                    if (!bte_syntax_is_c_like(curPath)) {
+                        settings->syntaxHighlighting = false;
+                        self->view->vptr->syncMenuChecksForFile(self->view, settings, curPath);
+                        self->view->vptr->highlightSyntax(self->view, curPath, settings);
+                        return 0;
                     }
+                    settings->syntaxHighlighting = !settings->syntaxHighlighting;
+                    self->view->vptr->syncMenuChecksForFile(self->view, settings, curPath);
+                    self->view->vptr->highlightSyntax(self->view, curPath, settings);
                     return 0;
+                }
             }
             if (HIWORD(wParam) == EN_CHANGE && self->model && self->view) {
                 bool mod = self->view->vptr->isModified(self->view);

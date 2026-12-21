@@ -15,6 +15,7 @@ typedef struct BteEditorViewVtbl {
     void (*updateStatus)(BteEditorView *self);
     void (*applySettings)(BteEditorView *self, const BteSettings *settings);
     void (*syncMenuChecks)(BteEditorView *self, const BteSettings *settings);
+    void (*syncMenuChecksForFile)(BteEditorView *self, const BteSettings *settings, const char *filePath);
     bool (*loadFile)(BteEditorView *self, const char *path);
     bool (*saveFile)(BteEditorView *self, const char *path);
     void (*setText)(BteEditorView *self, const char *text);

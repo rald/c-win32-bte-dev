@@ -4,6 +4,7 @@
 #include <richedit.h>
 #include <commctrl.h>
 #include <commdlg.h>
+#include <uxtheme.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -45,54 +46,6 @@ static void apply_tab_stops(HWND hwndEdit, int tabSize) {
     InvalidateRect(hwndEdit, NULL, TRUE);
 }
 
-static WNDPROC g_orig_status_proc = NULL;
-
-static LRESULT CALLBACK bte_status_subclass_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    if (msg == WM_PAINT) {
-        PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(hwnd, &ps);
-        RECT rc;
-        GetClientRect(hwnd, &rc);
-        HBRUSH hBg = CreateSolidBrush(RGB(37, 37, 38));
-        FillRect(hdc, &rc, hBg);
-        DeleteObject(hBg);
-
-        HPEN hPen = CreatePen(PS_SOLID, 1, RGB(60, 60, 60));
-        HPEN hOldPen = (HPEN)SelectObject(hdc, hPen);
-        MoveToEx(hdc, 0, 0, NULL);
-        LineTo(hdc, rc.right, 0);
-        SelectObject(hdc, hOldPen);
-        DeleteObject(hPen);
-
-        char buf[128] = "";
-        SendMessageA(hwnd, SB_GETTEXTA, 0, (LPARAM)buf);
-        HFONT hFont = (HFONT)SendMessage(hwnd, WM_GETFONT, 0, 0);
-        HFONT hOldFont = hFont ? (HFONT)SelectObject(hdc, hFont) : NULL;
-        SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, RGB(225, 225, 225));
-        RECT tr = rc;
-        tr.left += 8;
-        tr.right -= 18;
-        DrawTextA(hdc, buf, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        if (hOldFont) SelectObject(hdc, hOldFont);
-
-        EndPaint(hwnd, &ps);
-        return 0;
-    }
-    if (msg == WM_ERASEBKGND) {
-        HDC hdc = (HDC)wParam;
-        RECT rc;
-        GetClientRect(hwnd, &rc);
-        HBRUSH hBg = CreateSolidBrush(RGB(37, 37, 38));
-        FillRect(hdc, &rc, hBg);
-        DeleteObject(hBg);
-        return 1;
-    }
-    if (g_orig_status_proc) {
-        return CallWindowProcA(g_orig_status_proc, hwnd, msg, wParam, lParam);
-    }
-    return DefWindowProcA(hwnd, msg, wParam, lParam);
-}
 
 static LRESULT CALLBACK bte_edit_subclass_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     BteEditorView *self = (BteEditorView *)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
@@ -171,7 +124,7 @@ static HWND recreate_richedit(BteEditorView *self, bool wordWrap) {
 
     const char *cls = self->hRichEditDll ? "RichEdit20A" : "EDIT";
     HWND newEdit = CreateWindowExA(
-        WS_EX_CLIENTEDGE,
+        0,
         cls,
         "",
         style,
@@ -183,14 +136,12 @@ static HWND recreate_richedit(BteEditorView *self, bool wordWrap) {
     );
 
     if (newEdit) {
-        COLORREF darkBg = RGB(30, 30, 30);
-        COLORREF darkFg = RGB(212, 212, 212);
-        SendMessage(newEdit, EM_SETBKGNDCOLOR, 0, (LPARAM)darkBg);
+        SendMessage(newEdit, EM_SETBKGNDCOLOR, 0, (LPARAM)GetSysColor(COLOR_WINDOW));
         CHARFORMATA cf;
         memset(&cf, 0, sizeof(cf));
         cf.cbSize = sizeof(cf);
         cf.dwMask = CFM_COLOR;
-        cf.crTextColor = darkFg;
+        cf.crTextColor = GetSysColor(COLOR_WINDOWTEXT);
         if (self->hFont) {
             LOGFONTA lf;
             if (GetObjectA(self->hFont, sizeof(lf), &lf) == sizeof(lf)) {
@@ -239,7 +190,7 @@ static bool view_create(BteEditorView *self, HINSTANCE hInstance, void *controll
     wc.lpfnWndProc = Bte_MainWndProc;
     wc.hInstance = hInstance;
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
-    wc.hbrBackground = CreateSolidBrush(RGB(30, 30, 30));
+    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     wc.lpszClassName = "BteEditorWndClass";
     wc.lpszMenuName = MAKEINTRESOURCEA(IDR_MAINMENU);
     RegisterClassExA(&wc);
@@ -268,32 +219,11 @@ static bool view_create(BteEditorView *self, HINSTANCE hInstance, void *controll
         WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP,
         0, 0, 0, 0, self->hwndMain, (HMENU)2, hInstance, NULL
     );
-    if (self->hwndStatus) {
-        SendMessage(self->hwndStatus, SB_SETBKCOLOR, 0, (LPARAM)RGB(37, 37, 38));
-        if (self->hFont) {
-            SendMessage(self->hwndStatus, WM_SETFONT, (WPARAM)self->hFont, TRUE);
-        }
-        SetWindowLongPtrA(self->hwndStatus, GWLP_USERDATA, (LONG_PTR)self);
-        g_orig_status_proc = (WNDPROC)SetWindowLongPtrA(self->hwndStatus, GWLP_WNDPROC, (LONG_PTR)bte_status_subclass_proc);
+    if (self->hwndStatus && self->hFont) {
+        SendMessage(self->hwndStatus, WM_SETFONT, (WPARAM)self->hFont, TRUE);
     }
 
-    /* Enable Windows dark title bar (DWMWA_USE_IMMERSIVE_DARK_MODE) when supported */
-    {
-        HMODULE hDwm = LoadLibraryA("dwmapi.dll");
-        if (hDwm) {
-            typedef HRESULT (WINAPI *PFN_DwmSetWindowAttribute)(HWND, DWORD, LPCVOID, DWORD);
-            PFN_DwmSetWindowAttribute pDwmSetWindowAttribute =
-                (PFN_DwmSetWindowAttribute)GetProcAddress(hDwm, "DwmSetWindowAttribute");
-            if (pDwmSetWindowAttribute) {
-                BOOL dark = TRUE;
-                /* 20 = DWMWA_USE_IMMERSIVE_DARK_MODE (Win10 2004+ / Win11), 19 = pre-20H1 fallback */
-                if (FAILED(pDwmSetWindowAttribute(self->hwndMain, 20, &dark, sizeof(dark)))) {
-                    pDwmSetWindowAttribute(self->hwndMain, 19, &dark, sizeof(dark));
-                }
-            }
-            FreeLibrary(hDwm);
-        }
-    }
+
 
     recreate_richedit(self, true);
     apply_tab_stops(self->hwndEdit, 4);
@@ -316,7 +246,13 @@ static void view_layout(BteEditorView *self) {
         statusH = sr.bottom - sr.top;
     }
     if (self->hwndEdit) {
-        MoveWindow(self->hwndEdit, 0, 0, rc.right, rc.bottom - statusH > 0 ? rc.bottom - statusH : 0, TRUE);
+        int h = rc.bottom - statusH;
+        if (h < 0) h = 0;
+        int w = rc.right;
+        MoveWindow(self->hwndEdit, 0, 0, w, h, TRUE);
+        if (self->hwndStatus && IsWindowVisible(self->hwndStatus)) {
+            InvalidateRect(self->hwndStatus, NULL, TRUE);
+        }
     }
 }
 
@@ -364,7 +300,7 @@ static void view_apply_settings(BteEditorView *self, const BteSettings *settings
     self->vptr->syncMenuChecks(self, settings);
 }
 
-static void view_sync_menu_checks(BteEditorView *self, const BteSettings *settings) {
+static void view_sync_menu_checks_for_file(BteEditorView *self, const BteSettings *settings, const char *filePath) {
     HMENU hMenu = GetMenu(self->hwndMain);
     if (!hMenu || !settings) return;
     CheckMenuItem(hMenu, IDM_SETTINGS_STATUSBAR, MF_BYCOMMAND | (settings->statusBar ? MF_CHECKED : MF_UNCHECKED));
@@ -373,7 +309,14 @@ static void view_sync_menu_checks(BteEditorView *self, const BteSettings *settin
     CheckMenuItem(hMenu, IDM_SETTINGS_TABSIZE_2, MF_BYCOMMAND | (settings->tabSize == 2 ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(hMenu, IDM_SETTINGS_TABSIZE_4, MF_BYCOMMAND | (settings->tabSize == 4 ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(hMenu, IDM_SETTINGS_TABSIZE_8, MF_BYCOMMAND | (settings->tabSize == 8 ? MF_CHECKED : MF_UNCHECKED));
-    CheckMenuItem(hMenu, IDM_SETTINGS_SYNTAX, MF_BYCOMMAND | (settings->syntaxHighlighting ? MF_CHECKED : MF_UNCHECKED));
+    bool isCH = bte_syntax_is_c_like(filePath);
+    UINT syntaxCheck = (isCH && settings->syntaxHighlighting) ? MF_CHECKED : MF_UNCHECKED;
+    CheckMenuItem(hMenu, IDM_SETTINGS_SYNTAX, MF_BYCOMMAND | syntaxCheck);
+    EnableMenuItem(hMenu, IDM_SETTINGS_SYNTAX, MF_BYCOMMAND | (isCH ? MF_ENABLED : MF_GRAYED));
+}
+
+static void view_sync_menu_checks(BteEditorView *self, const BteSettings *settings) {
+    view_sync_menu_checks_for_file(self, settings, NULL);
 }
 
 static bool view_load_file(BteEditorView *self, const char *path) {
@@ -860,7 +803,11 @@ static INT_PTR CALLBACK goto_dlg_proc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM
 }
 
 static void view_highlight_syntax(BteEditorView *self, const char *filePath, const BteSettings *settings) {
-    if (!self || !self->hwndEdit || !settings || !settings->syntaxHighlighting) return;
+    if (!self || !self->hwndEdit || !settings) return;
+    if (!settings->syntaxHighlighting) {
+        bte_syntax_clear_richedit(self->hwndEdit, self->hFont);
+        return;
+    }
     bte_syntax_highlight_richedit(self->hwndEdit, filePath, self->hFont);
 }
 
@@ -898,6 +845,7 @@ static const BteEditorViewVtbl g_view_vtbl = {
     view_update_status,
     view_apply_settings,
     view_sync_menu_checks,
+    view_sync_menu_checks_for_file,
     view_load_file,
     view_save_file,
     view_set_text,
