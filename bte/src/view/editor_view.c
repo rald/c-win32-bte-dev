@@ -186,7 +186,6 @@ static void paint_dark_edit_scrollbars(HWND hwnd) {
     ReleaseDC(hwnd, hdc);
 }
 
-
 static LRESULT CALLBACK bte_status_subclass_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     BteEditorView *self = (BteEditorView *)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
     switch (msg) {
@@ -244,7 +243,6 @@ static LRESULT CALLBACK bte_status_subclass_proc(HWND hwnd, UINT msg, WPARAM wPa
     return DefWindowProcA(hwnd, msg, wParam, lParam);
 }
 
-
 typedef struct StreamCtx {
     HANDLE hFile;
     BOOL ok;
@@ -301,27 +299,58 @@ static LRESULT CALLBACK bte_edit_subclass_proc(HWND hwnd, UINT msg, WPARAM wPara
         }
     }
     if (msg == WM_KEYDOWN && wParam == VK_TAB && self && self->hwndMain) {
-        BOOL shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-        CHARRANGE cr;
-        SendMessage(hwnd, EM_EXGETSEL, 0, (LPARAM)&cr);
-        if (shift || cr.cpMax > cr.cpMin) {
-            SendMessage(self->hwndMain, WM_COMMAND, shift ? IDM_EDIT_UNINDENT : IDM_EDIT_INDENT, 0);
+        BOOL ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        BOOL alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+        if (!ctrl && !alt) {
+            BOOL shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            CHARRANGE cr;
+            SendMessage(hwnd, EM_EXGETSEL, 0, (LPARAM)&cr);
+            if (shift || cr.cpMax > cr.cpMin) {
+                SendMessage(self->hwndMain, WM_COMMAND, shift ? IDM_EDIT_UNINDENT : IDM_EDIT_INDENT, 0);
+                return 0;
+            }
+            BteSettings *st = NULL;
+            if (self->controller) {
+                struct {
+                    BteObject base;
+                    const void *vptr;
+                    HINSTANCE hInstance;
+                    HACCEL hAccel;
+                    BteDocumentModel *model;
+                } *ctrlHdr = (void *)self->controller;
+                if (ctrlHdr->model && ctrlHdr->model->vptr) {
+                    st = ctrlHdr->model->vptr->getSettings(ctrlHdr->model);
+                }
+            }
+            if (st && st->insertTabsAsSpaces) {
+                int n = (st->tabSize > 0 && st->tabSize <= 16) ? st->tabSize : 4;
+                long line = (long)SendMessage(hwnd, EM_EXLINEFROMCHAR, 0, cr.cpMin);
+                long lineStart = (long)SendMessage(hwnd, EM_LINEINDEX, line, 0);
+                long col = (lineStart >= 0 && cr.cpMin >= lineStart) ? (cr.cpMin - lineStart) : 0;
+                int spaces = n - (int)(col % n);
+                if (spaces <= 0) spaces = n;
+                char pad[20];
+                memset(pad, ' ', (size_t)spaces);
+                pad[spaces] = '\0';
+                SendMessageA(hwnd, EM_REPLACESEL, TRUE, (LPARAM)pad);
+            } else {
+                SendMessageA(hwnd, EM_REPLACESEL, TRUE, (LPARAM)"\t");
+            }
+            SendMessage(hwnd, EM_SCROLLCARET, 0, 0);
             return 0;
         }
     }
     if (msg == WM_KEYUP && wParam == VK_TAB && self) {
-        BOOL shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-        CHARRANGE cr;
-        SendMessage(hwnd, EM_EXGETSEL, 0, (LPARAM)&cr);
-        if (shift || cr.cpMax > cr.cpMin) {
+        BOOL ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        BOOL alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+        if (!ctrl && !alt) {
             return 0;
         }
     }
-    if (msg == WM_CHAR && wParam == '\t' && self && self->hwndMain) {
-        BOOL shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-        CHARRANGE cr;
-        SendMessage(hwnd, EM_EXGETSEL, 0, (LPARAM)&cr);
-        if (shift || cr.cpMax > cr.cpMin) {
+    if (msg == WM_CHAR && wParam == '\t' && self) {
+        BOOL ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        BOOL alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+        if (!ctrl && !alt) {
             return 0;
         }
     }
@@ -968,13 +997,114 @@ static void view_spaces_to_tabs(BteEditorView *self, const BteSettings *settings
     free(src);
 }
 
-static bool view_find_next(BteEditorView *self, const char *needle, bool matchCase, bool backward) {
+static int hex_val(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+    if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+    return -1;
+}
+
+static void transform_backslashes_buf(const char *src, char *dst, size_t dstCap, bool normalizeCrlf) {
+    if (!dst || dstCap == 0) return;
+    dst[0] = '\0';
+    if (!src) return;
+
+    size_t di = 0;
+    size_t i = 0;
+    while (src[i] != '\0' && di + 1 < dstCap) {
+        if (src[i] != '\\' || src[i + 1] == '\0') {
+            dst[di++] = src[i++];
+            continue;
+        }
+        char esc = src[i + 1];
+        switch (esc) {
+            case 'n':
+                if (normalizeCrlf) {
+                    if (di + 2 < dstCap) {
+                        dst[di++] = '\r';
+                        dst[di++] = '\n';
+                    }
+                } else {
+                    dst[di++] = '\n';
+                }
+                i += 2;
+                break;
+            case 'r':
+                if (!normalizeCrlf) {
+                    dst[di++] = '\r';
+                }
+                i += 2;
+                break;
+            case 't':
+                dst[di++] = '\t';
+                i += 2;
+                break;
+            case '\\':
+                dst[di++] = '\\';
+                i += 2;
+                break;
+            case '0':
+                /* NUL not representable in C-string EM_FINDTEXTEX/EM_REPLACESEL; keep literal \0 */
+                if (di + 2 < dstCap) {
+                    dst[di++] = '\\';
+                    dst[di++] = '0';
+                }
+                i += 2;
+                break;
+            case 'x': {
+                int h1 = hex_val(src[i + 2]);
+                int h2 = (h1 >= 0) ? hex_val(src[i + 3]) : -1;
+                if (h1 >= 0 && h2 >= 0) {
+                    unsigned char byteVal = (unsigned char)((h1 << 4) | h2);
+                    if (byteVal == 0) {
+                        if (di + 4 < dstCap) {
+                            dst[di++] = '\\';
+                            dst[di++] = 'x';
+                            dst[di++] = src[i + 2];
+                            dst[di++] = src[i + 3];
+                        }
+                    } else if (byteVal == '\n' && normalizeCrlf) {
+                        if (di + 2 < dstCap) {
+                            dst[di++] = '\r';
+                            dst[di++] = '\n';
+                        }
+                    } else {
+                        dst[di++] = (char)byteVal;
+                    }
+                    i += 4;
+                } else {
+                    dst[di++] = '\\';
+                    i += 1;
+                }
+                break;
+            }
+            default:
+                if (di + 2 < dstCap) {
+                    dst[di++] = '\\';
+                    dst[di++] = esc;
+                }
+                i += 2;
+                break;
+        }
+    }
+    dst[di] = '\0';
+}
+
+static bool view_find_next_ex(BteEditorView *self, const char *needle, bool matchCase, bool backward, bool transformBs) {
     if (!needle || !needle[0]) return false;
+    char decoded[BTE_MAX_SEARCH * 2];
+    const char *effectiveNeedle = needle;
+    if (transformBs) {
+        transform_backslashes_buf(needle, decoded, sizeof(decoded), true);
+        effectiveNeedle = decoded;
+    }
+    if (!effectiveNeedle[0]) return false;
+
     CHARRANGE cr;
     SendMessage(self->hwndEdit, EM_EXGETSEL, 0, (LPARAM)&cr);
     FINDTEXTEXA ft;
     memset(&ft, 0, sizeof(ft));
-    ft.lpstrText = (LPSTR)needle;
+    ft.lpstrText = (LPSTR)effectiveNeedle;
     DWORD flags = matchCase ? FR_MATCHCASE : 0;
     if (backward) {
         ft.chrg.cpMin = cr.cpMin;
@@ -996,8 +1126,24 @@ static bool view_find_next(BteEditorView *self, const char *needle, bool matchCa
     return true;
 }
 
-static int view_replace_all(BteEditorView *self, const char *findWhat, const char *replaceWith, bool matchCase) {
+static bool view_find_next(BteEditorView *self, const char *needle, bool matchCase, bool backward) {
+    return view_find_next_ex(self, needle, matchCase, backward, false);
+}
+
+static int view_replace_all_ex(BteEditorView *self, const char *findWhat, const char *replaceWith, bool matchCase, bool transformBs) {
     if (!findWhat || !findWhat[0]) return 0;
+    char decodedFind[BTE_MAX_SEARCH * 2];
+    char decodedRepl[BTE_MAX_SEARCH * 2];
+    const char *effectiveFind = findWhat;
+    const char *effectiveRepl = replaceWith ? replaceWith : "";
+    if (transformBs) {
+        transform_backslashes_buf(findWhat, decodedFind, sizeof(decodedFind), true);
+        transform_backslashes_buf(replaceWith, decodedRepl, sizeof(decodedRepl), true);
+        effectiveFind = decodedFind;
+        effectiveRepl = decodedRepl;
+    }
+    if (!effectiveFind[0]) return 0;
+
     int count = 0;
     CHARRANGE zero = { 0, 0 };
     SendMessage(self->hwndEdit, EM_EXSETSEL, 0, (LPARAM)&zero);
@@ -1007,16 +1153,20 @@ static int view_replace_all(BteEditorView *self, const char *findWhat, const cha
         SendMessage(self->hwndEdit, EM_EXGETSEL, 0, (LPARAM)&cur);
         FINDTEXTEXA ft;
         memset(&ft, 0, sizeof(ft));
-        ft.lpstrText = (LPSTR)findWhat;
+        ft.lpstrText = (LPSTR)effectiveFind;
         ft.chrg.cpMin = cur.cpMax;
         ft.chrg.cpMax = -1;
         LRESULT pos = SendMessageA(self->hwndEdit, EM_FINDTEXTEX, flags, (LPARAM)&ft);
         if (pos == -1) break;
         SendMessage(self->hwndEdit, EM_EXSETSEL, 0, (LPARAM)&ft.chrgText);
-        SendMessageA(self->hwndEdit, EM_REPLACESEL, TRUE, (LPARAM)(replaceWith ? replaceWith : ""));
+        SendMessageA(self->hwndEdit, EM_REPLACESEL, TRUE, (LPARAM)effectiveRepl);
         count++;
     }
     return count;
+}
+
+static int view_replace_all(BteEditorView *self, const char *findWhat, const char *replaceWith, bool matchCase) {
+    return view_replace_all_ex(self, findWhat, replaceWith, matchCase, false);
 }
 
 static void view_goto_line_col(BteEditorView *self, int line, int col) {
@@ -1053,6 +1203,107 @@ static void view_goto_line_col(BteEditorView *self, int line, int col) {
     self->vptr->updateStatus(self);
 }
 
+static const COLORREF BTE_DLG_BG        = RGB(37, 37, 38);    /* #252526 */
+static const COLORREF BTE_DLG_CTRL_BG    = RGB(30, 30, 30);    /* #1E1E1E */
+static const COLORREF BTE_DLG_FG         = RGB(220, 220, 220); /* #DCDCDC */
+static const COLORREF BTE_DLG_BTN_BG     = RGB(51, 51, 55);    /* #333337 */
+static const COLORREF BTE_DLG_BTN_HOT    = RGB(69, 73, 78);    /* #45494E */
+static const COLORREF BTE_DLG_BTN_EDGE   = RGB(90, 93, 99);    /* #5A5D63 */
+
+static HBRUSH g_hDlgBgBrush = NULL;
+static HBRUSH g_hDlgCtrlBrush = NULL;
+
+static void ensure_dark_dlg_brushes(void) {
+    if (!g_hDlgBgBrush) g_hDlgBgBrush = CreateSolidBrush(BTE_DLG_BG);
+    if (!g_hDlgCtrlBrush) g_hDlgCtrlBrush = CreateSolidBrush(BTE_DLG_CTRL_BG);
+}
+
+static BOOL CALLBACK apply_dark_child_theme_cb(HWND hwnd, LPARAM lParam) {
+    (void)lParam;
+    apply_dark_scrollbar_theme(hwnd);
+    char cls[64] = "";
+    GetClassNameA(hwnd, cls, sizeof(cls));
+    if (_stricmp(cls, "Button") == 0) {
+        LONG style = GetWindowLongA(hwnd, GWL_STYLE);
+#ifndef BS_TYPEMASK
+#define BS_TYPEMASK 0x0000000FL
+#endif
+        LONG type = style & BS_TYPEMASK;
+        if (type == BS_PUSHBUTTON || type == BS_DEFPUSHBUTTON) {
+            SetWindowLongA(hwnd, GWL_STYLE, style | BS_OWNERDRAW);
+        }
+    }
+    return TRUE;
+}
+
+static void apply_dark_dialog_theme(HWND hDlg) {
+    if (!hDlg || !IsWindow(hDlg)) return;
+    ensure_dark_dlg_brushes();
+    apply_dark_title_bar(hDlg);
+    EnumChildWindows(hDlg, apply_dark_child_theme_cb, 0);
+}
+
+static INT_PTR handle_dark_dialog_msg(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+        case WM_CTLCOLORDLG: {
+            ensure_dark_dlg_brushes();
+            return (INT_PTR)g_hDlgBgBrush;
+        }
+        case WM_CTLCOLORSTATIC: {
+            HDC hdc = (HDC)wParam;
+            ensure_dark_dlg_brushes();
+            SetTextColor(hdc, BTE_DLG_FG);
+            SetBkColor(hdc, BTE_DLG_BG);
+            return (INT_PTR)g_hDlgBgBrush;
+        }
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX: {
+            HDC hdc = (HDC)wParam;
+            ensure_dark_dlg_brushes();
+            SetTextColor(hdc, BTE_DLG_FG);
+            SetBkColor(hdc, BTE_DLG_CTRL_BG);
+            return (INT_PTR)g_hDlgCtrlBrush;
+        }
+        case WM_DRAWITEM: {
+            const DRAWITEMSTRUCT *dis = (const DRAWITEMSTRUCT *)lParam;
+            if (!dis || dis->CtlType != ODT_BUTTON) return FALSE;
+            HDC hdc = dis->hDC;
+            RECT rc = dis->rcItem;
+            BOOL disabled = (dis->itemState & ODS_DISABLED) != 0;
+            BOOL pressed = (dis->itemState & ODS_SELECTED) != 0;
+            COLORREF bg = BTE_DLG_BTN_BG;
+            if (pressed) bg = BTE_DLG_BTN_HOT;
+            if (disabled) bg = RGB(45, 45, 48);
+
+            HBRUSH hBr = CreateSolidBrush(bg);
+            FillRect(hdc, &rc, hBr);
+            DeleteObject(hBr);
+
+            COLORREF edge = (dis->itemState & ODS_FOCUS) ? BTE_DLG_FG : BTE_DLG_BTN_EDGE;
+            HPEN hPen = CreatePen(PS_SOLID, 1, edge);
+            HPEN hOldPen = (HPEN)SelectObject(hdc, hPen);
+            HBRUSH hOldBr = (HBRUSH)SelectObject(hdc, GetStockObject(NULL_BRUSH));
+            Rectangle(hdc, rc.left, rc.top, rc.right, rc.bottom);
+            SelectObject(hdc, hOldBr);
+            SelectObject(hdc, hOldPen);
+            DeleteObject(hPen);
+
+            char text[128] = "";
+            GetWindowTextA(dis->hwndItem, text, sizeof(text));
+            SetBkMode(hdc, TRANSPARENT);
+            SetTextColor(hdc, disabled ? RGB(128, 128, 128) : BTE_DLG_FG);
+            HFONT hFont = (HFONT)SendMessage(hDlg, WM_GETFONT, 0, 0);
+            HFONT hOldFont = hFont ? (HFONT)SelectObject(hdc, hFont) : NULL;
+            RECT tr = rc;
+            if (pressed) { tr.left += 1; tr.top += 1; }
+            DrawTextA(hdc, text, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            if (hOldFont) SelectObject(hdc, hOldFont);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 typedef struct DialogCtx {
     BteEditorView *view;
     BteDocumentModel *model;
@@ -1062,24 +1313,34 @@ static INT_PTR CALLBACK find_dlg_proc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM
     DialogCtx *ctx = (DialogCtx *)GetWindowLongPtrA(hDlg, GWLP_USERDATA);
 
     switch (msg) {
+        case WM_CTLCOLORDLG:
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX:
+        case WM_DRAWITEM:
+            return handle_dark_dialog_msg(hDlg, msg, wParam, lParam);
         case WM_INITDIALOG: {
+            apply_dark_dialog_theme(hDlg);
             ctx = (DialogCtx *)lParam;
             SetWindowLongPtrA(hDlg, GWLP_USERDATA, (LONG_PTR)ctx);
             SetDlgItemTextA(hDlg, IDC_FIND_TEXT, ctx->model->findText);
             CheckDlgButton(hDlg, IDC_FIND_MATCHCASE, ctx->model->matchCase ? BST_CHECKED : BST_UNCHECKED);
+            CheckDlgButton(hDlg, IDC_FIND_TRANSFORM_BS, ctx->model->transformBackslashes ? BST_CHECKED : BST_UNCHECKED);
             return TRUE;
         }
         case WM_COMMAND: {
             char buf[BTE_MAX_SEARCH];
             GetDlgItemTextA(hDlg, IDC_FIND_TEXT, buf, sizeof(buf));
             bool mc = (IsDlgButtonChecked(hDlg, IDC_FIND_MATCHCASE) == BST_CHECKED);
+            bool tbs = (IsDlgButtonChecked(hDlg, IDC_FIND_TRANSFORM_BS) == BST_CHECKED);
             ctx->model->vptr->setSearch(ctx->model, buf, ctx->model->replaceText, mc);
+            ctx->model->vptr->setTransformBackslashes(ctx->model, tbs);
             switch (LOWORD(wParam)) {
                 case IDC_FIND_NEXT:
-                    view_find_next(ctx->view, buf, mc, false);
+                    view_find_next_ex(ctx->view, buf, mc, false, tbs);
                     return TRUE;
                 case IDC_FIND_PREV:
-                    view_find_next(ctx->view, buf, mc, true);
+                    view_find_next_ex(ctx->view, buf, mc, true, tbs);
                     return TRUE;
                 case IDCANCEL:
                     EndDialog(hDlg, IDCANCEL);
@@ -1095,12 +1356,20 @@ static INT_PTR CALLBACK replace_dlg_proc(HWND hDlg, UINT msg, WPARAM wParam, LPA
     DialogCtx *ctx = (DialogCtx *)GetWindowLongPtrA(hDlg, GWLP_USERDATA);
 
     switch (msg) {
+        case WM_CTLCOLORDLG:
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX:
+        case WM_DRAWITEM:
+            return handle_dark_dialog_msg(hDlg, msg, wParam, lParam);
         case WM_INITDIALOG: {
+            apply_dark_dialog_theme(hDlg);
             ctx = (DialogCtx *)lParam;
             SetWindowLongPtrA(hDlg, GWLP_USERDATA, (LONG_PTR)ctx);
             SetDlgItemTextA(hDlg, IDC_REPLACE_FIND, ctx->model->findText);
             SetDlgItemTextA(hDlg, IDC_REPLACE_WITH, ctx->model->replaceText);
             CheckDlgButton(hDlg, IDC_REPLACE_MATCHCASE, ctx->model->matchCase ? BST_CHECKED : BST_UNCHECKED);
+            CheckDlgButton(hDlg, IDC_REPLACE_TRANSFORM_BS, ctx->model->transformBackslashes ? BST_CHECKED : BST_UNCHECKED);
             return TRUE;
         }
         case WM_COMMAND: {
@@ -1108,20 +1377,29 @@ static INT_PTR CALLBACK replace_dlg_proc(HWND hDlg, UINT msg, WPARAM wParam, LPA
             GetDlgItemTextA(hDlg, IDC_REPLACE_FIND, fbuf, sizeof(fbuf));
             GetDlgItemTextA(hDlg, IDC_REPLACE_WITH, rbuf, sizeof(rbuf));
             bool mc = (IsDlgButtonChecked(hDlg, IDC_REPLACE_MATCHCASE) == BST_CHECKED);
+            bool tbs = (IsDlgButtonChecked(hDlg, IDC_REPLACE_TRANSFORM_BS) == BST_CHECKED);
             ctx->model->vptr->setSearch(ctx->model, fbuf, rbuf, mc);
+            ctx->model->vptr->setTransformBackslashes(ctx->model, tbs);
             switch (LOWORD(wParam)) {
                 case IDC_REPLACE_NEXT:
-                    view_find_next(ctx->view, fbuf, mc, false);
+                    view_find_next_ex(ctx->view, fbuf, mc, false, tbs);
                     return TRUE;
                 case IDC_REPLACE_PREV:
-                    view_find_next(ctx->view, fbuf, mc, true);
+                    view_find_next_ex(ctx->view, fbuf, mc, true, tbs);
                     return TRUE;
-                case IDC_REPLACE_ONE:
-                    SendMessageA(ctx->view->hwndEdit, EM_REPLACESEL, TRUE, (LPARAM)rbuf);
-                    view_find_next(ctx->view, fbuf, mc, false);
+                case IDC_REPLACE_ONE: {
+                    char decodedRepl[BTE_MAX_SEARCH * 2];
+                    const char *effRepl = rbuf;
+                    if (tbs) {
+                        transform_backslashes_buf(rbuf, decodedRepl, sizeof(decodedRepl), true);
+                        effRepl = decodedRepl;
+                    }
+                    SendMessageA(ctx->view->hwndEdit, EM_REPLACESEL, TRUE, (LPARAM)effRepl);
+                    view_find_next_ex(ctx->view, fbuf, mc, false, tbs);
                     return TRUE;
+                }
                 case IDC_REPLACE_ALL: {
-                    int n = view_replace_all(ctx->view, fbuf, rbuf, mc);
+                    int n = view_replace_all_ex(ctx->view, fbuf, rbuf, mc, tbs);
                     char msgBuf[128];
                     snprintf(msgBuf, sizeof(msgBuf), "Replaced %d occurrence(s).", n);
                     MessageBoxA(hDlg, msgBuf, "Replace All", MB_OK | MB_ICONINFORMATION);
@@ -1141,7 +1419,14 @@ static INT_PTR CALLBACK goto_dlg_proc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM
     BteEditorView *view = (BteEditorView *)GetWindowLongPtrA(hDlg, GWLP_USERDATA);
 
     switch (msg) {
+        case WM_CTLCOLORDLG:
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX:
+        case WM_DRAWITEM:
+            return handle_dark_dialog_msg(hDlg, msg, wParam, lParam);
         case WM_INITDIALOG: {
+            apply_dark_dialog_theme(hDlg);
             view = (BteEditorView *)lParam;
             SetWindowLongPtrA(hDlg, GWLP_USERDATA, (LONG_PTR)view);
             char initBuf[64] = "1:1";
@@ -1229,6 +1514,8 @@ static void view_destroy(void *obj) {
             DeleteObject(hBg);
         }
     }
+    if (g_hDlgBgBrush) { DeleteObject(g_hDlgBgBrush); g_hDlgBgBrush = NULL; }
+    if (g_hDlgCtrlBrush) { DeleteObject(g_hDlgCtrlBrush); g_hDlgCtrlBrush = NULL; }
     if (self->hRichEditDll) {
         FreeLibrary(self->hRichEditDll);
     }
@@ -1259,7 +1546,9 @@ static const BteEditorViewVtbl g_view_vtbl = {
     view_show_replace_dialog,
     view_show_goto_dialog,
     view_get_main_wnd,
-    view_get_richedit
+    view_get_richedit,
+    view_find_next_ex,
+    view_replace_all_ex
 };
 
 BteEditorView *bte_editor_view_new(void) {
@@ -1269,3 +1558,4 @@ BteEditorView *bte_editor_view_new(void) {
     v->vptr = &g_view_vtbl;
     return v;
 }
+

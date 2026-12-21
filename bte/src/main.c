@@ -47,3 +47,4 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     g_ctrl = NULL;
     return (int)msg.wParam;
 }
+

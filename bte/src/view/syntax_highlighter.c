@@ -289,3 +289,4 @@ void bte_syntax_clear_richedit(HWND hwndEdit, HFONT hFont) {
     SendMessage(hwndEdit, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(hwndEdit, NULL, TRUE);
 }
+

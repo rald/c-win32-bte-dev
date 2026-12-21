@@ -43,6 +43,10 @@ static void model_set_search(BteDocumentModel *self, const char *findText, const
     self->matchCase = matchCase;
 }
 
+static void model_set_transform_backslashes(BteDocumentModel *self, bool transformBackslashes) {
+    self->transformBackslashes = transformBackslashes;
+}
+
 static void model_destroy(void *obj) {
     (void)obj;
 }
@@ -54,7 +58,8 @@ static const BteDocumentModelVtbl g_model_vtbl = {
     model_set_dirty,
     model_is_dirty,
     model_get_settings,
-    model_set_search
+    model_set_search,
+    model_set_transform_backslashes
 };
 
 BteDocumentModel *bte_document_model_new(void) {
@@ -68,5 +73,7 @@ BteDocumentModel *bte_document_model_new(void) {
     m->settings.tabSize = 4;
     m->settings.syntaxHighlighting = true;
     m->settings.autoIndent = true;
+    m->transformBackslashes = false;
     return m;
 }
+

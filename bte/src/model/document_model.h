@@ -27,6 +27,7 @@ typedef struct BteDocumentModelVtbl {
     bool (*isDirty)(const BteDocumentModel *self);
     BteSettings *(*getSettings)(BteDocumentModel *self);
     void (*setSearch)(BteDocumentModel *self, const char *findText, const char *replaceText, bool matchCase);
+    void (*setTransformBackslashes)(BteDocumentModel *self, bool transformBackslashes);
 } BteDocumentModelVtbl;
 
 struct BteDocumentModel {
@@ -38,8 +39,10 @@ struct BteDocumentModel {
     char findText[BTE_MAX_SEARCH];
     char replaceText[BTE_MAX_SEARCH];
     bool matchCase;
+    bool transformBackslashes;
 };
 
 BteDocumentModel *bte_document_model_new(void);
 
 #endif /* BTE_DOCUMENT_MODEL_H */
+

@@ -12,6 +12,7 @@
 #define IDC_FIND_MATCHCASE        1002
 #define IDC_FIND_NEXT             1003
 #define IDC_FIND_PREV             1004
+#define IDC_FIND_TRANSFORM_BS     1005
 
 #define IDC_REPLACE_FIND          1011
 #define IDC_REPLACE_WITH          1012
@@ -20,6 +21,7 @@
 #define IDC_REPLACE_PREV          1015
 #define IDC_REPLACE_ONE           1016
 #define IDC_REPLACE_ALL           1017
+#define IDC_REPLACE_TRANSFORM_BS  1018
 
 #define IDC_GOTO_INPUT            1021
 
@@ -56,3 +58,4 @@
 #define IDM_SETTINGS_AUTOINDENT   40037
 
 #endif /* BTE_RESOURCE_H */
+

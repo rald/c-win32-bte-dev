@@ -34,6 +34,8 @@ typedef struct BteEditorViewVtbl {
     void (*showGoToDialog)(BteEditorView *self);
     HWND (*getMainWnd)(const BteEditorView *self);
     HWND (*getRichEdit)(const BteEditorView *self);
+    bool (*findNextEx)(BteEditorView *self, const char *needle, bool matchCase, bool backward, bool transformBackslashes);
+    int  (*replaceAllEx)(BteEditorView *self, const char *findWhat, const char *replaceWith, bool matchCase, bool transformBackslashes);
 } BteEditorViewVtbl;
 
 struct BteEditorView {
@@ -54,3 +56,4 @@ struct BteEditorView {
 BteEditorView *bte_editor_view_new(void);
 
 #endif /* BTE_EDITOR_VIEW_H */
+

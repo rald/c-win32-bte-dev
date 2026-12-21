@@ -29,3 +29,4 @@ struct BteEditorController {
 BteEditorController *bte_editor_controller_new(void);
 
 #endif /* BTE_EDITOR_CONTROLLER_H */
+

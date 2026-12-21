@@ -505,13 +505,13 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
                     self->view->vptr->showGoToDialog(self->view);
                     return 0;
                 case IDM_EDIT_FINDNEXT:
-                    self->view->vptr->findNext(self->view, self->model->findText, self->model->matchCase, false);
+                    self->view->vptr->findNextEx(self->view, self->model->findText, self->model->matchCase, false, self->model->transformBackslashes);
                     return 0;
                 case IDM_EDIT_FINDPREV:
-                    self->view->vptr->findNext(self->view, self->model->findText, self->model->matchCase, true);
+                    self->view->vptr->findNextEx(self->view, self->model->findText, self->model->matchCase, true, self->model->transformBackslashes);
                     return 0;
                 case IDM_EDIT_REPLACEALL: {
-                    int n = self->view->vptr->replaceAll(self->view, self->model->findText, self->model->replaceText, self->model->matchCase);
+                    int n = self->view->vptr->replaceAllEx(self->view, self->model->findText, self->model->replaceText, self->model->matchCase, self->model->transformBackslashes);
                     char buf[128];
                     snprintf(buf, sizeof(buf), "Replaced %d occurrence(s).", n);
                     MessageBoxA(hwnd, buf, "Replace All", MB_OK | MB_ICONINFORMATION);
@@ -617,3 +617,4 @@ BteEditorController *bte_editor_controller_new(void) {
     c->vptr = &g_ctrl_vtbl;
     return c;
 }
+
