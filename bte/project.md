@@ -794,6 +794,151 @@ static const COLORREF BTE_STATUS_BG    = RGB(37, 37, 38);    /* #252526 */
 static const COLORREF BTE_STATUS_FG    = RGB(230, 230, 230); /* #E6E6E6 */
 static const COLORREF BTE_STATUS_EDGE  = RGB(63, 63, 70);    /* #3F3F46 */
 
+#ifndef SB_HORZ
+#define SB_HORZ 0
+#endif
+#ifndef SB_VERT
+#define SB_VERT 1
+#endif
+#ifndef SB_BOTH
+#define SB_BOTH 3
+#endif
+
+typedef HRESULT (WINAPI *PFN_SetWindowTheme)(HWND, LPCWSTR, LPCWSTR);
+
+static void apply_dark_scrollbar_theme(HWND hwnd) {
+    if (!hwnd || !IsWindow(hwnd)) return;
+    HMODULE hUx = GetModuleHandleA("uxtheme.dll");
+    if (!hUx) hUx = LoadLibraryA("uxtheme.dll");
+    if (!hUx) return;
+    PFN_SetWindowTheme pfnSetWindowTheme =
+        (PFN_SetWindowTheme)GetProcAddress(hUx, "SetWindowTheme");
+    if (pfnSetWindowTheme) {
+        pfnSetWindowTheme(hwnd, L"DarkMode_Explorer", NULL);
+    }
+}
+
+static void draw_dark_scrollbar_rect(HDC hdc, const RECT *rc, const SCROLLINFO *si, BOOL vertical) {
+    if (!hdc || !rc || rc->right <= rc->left || rc->bottom <= rc->top) return;
+
+    COLORREF trackCol = RGB(37, 37, 38);
+    COLORREF thumbCol = RGB(82, 82, 86);
+    COLORREF borderCol = RGB(45, 45, 48);
+
+    HBRUSH hTrack = CreateSolidBrush(trackCol);
+    FillRect(hdc, rc, hTrack);
+    DeleteObject(hTrack);
+
+    int trackLen = vertical ? (rc->bottom - rc->top) : (rc->right - rc->left);
+    int btnLen = trackLen >= 36 ? 16 : 0;
+    int usable = trackLen - 2 * btnLen;
+    if (usable <= 0) return;
+
+    int range = si->nMax - si->nMin + 1;
+    int page = (int)si->nPage;
+    if (range <= 0 || page >= range) {
+        int thumbStart = btnLen;
+        int thumbSize = usable;
+        RECT tr = *rc;
+        if (vertical) {
+            tr.top = rc->top + thumbStart;
+            tr.bottom = tr.top + thumbSize;
+            tr.left += 2; tr.right -= 2;
+        } else {
+            tr.left = rc->left + thumbStart;
+            tr.right = tr.left + thumbSize;
+            tr.top += 2; tr.bottom -= 2;
+        }
+        HBRUSH hThumb = CreateSolidBrush(thumbCol);
+        FillRect(hdc, &tr, hThumb);
+        DeleteObject(hThumb);
+        return;
+    }
+
+    int thumbSize = (int)((double)usable * (double)page / (double)range);
+    if (thumbSize < 18) thumbSize = 18;
+    if (thumbSize > usable) thumbSize = usable;
+
+    int maxPos = range - page;
+    int pos = si->nPos;
+    if (pos < si->nMin) pos = si->nMin;
+    if (pos > si->nMin + maxPos) pos = si->nMin + maxPos;
+
+    int thumbStart = btnLen + (int)((double)(usable - thumbSize) * (double)(pos - si->nMin) / (double)(maxPos > 0 ? maxPos : 1));
+
+    RECT tr = *rc;
+    if (vertical) {
+        tr.top = rc->top + thumbStart;
+        tr.bottom = tr.top + thumbSize;
+        tr.left += 2;
+        tr.right -= 2;
+    } else {
+        tr.left = rc->left + thumbStart;
+        tr.right = tr.left + thumbSize;
+        tr.top += 2;
+        tr.bottom -= 2;
+    }
+
+    HBRUSH hThumb = CreateSolidBrush(thumbCol);
+    FillRect(hdc, &tr, hThumb);
+    DeleteObject(hThumb);
+
+    (void)borderCol;
+}
+
+static void paint_dark_edit_scrollbars(HWND hwnd) {
+    DWORD style = (DWORD)GetWindowLongA(hwnd, GWL_STYLE);
+    BOOL hasV = (style & WS_VSCROLL) != 0;
+    BOOL hasH = (style & WS_HSCROLL) != 0;
+    if (!hasV && !hasH) return;
+
+    RECT wr, cr;
+    GetWindowRect(hwnd, &wr);
+    GetClientRect(hwnd, &cr);
+    POINT ptTopLeft = { cr.left, cr.top };
+    POINT ptBotRight = { cr.right, cr.bottom };
+    ClientToScreen(hwnd, &ptTopLeft);
+    ClientToScreen(hwnd, &ptBotRight);
+
+    int w = wr.right - wr.left;
+    int h = wr.bottom - wr.top;
+    int cx = GetSystemMetrics(SM_CXVSCROLL);
+    int cy = GetSystemMetrics(SM_CYHSCROLL);
+
+    HDC hdc = GetWindowDC(hwnd);
+    if (!hdc) return;
+
+    if (hasV) {
+        SCROLLINFO si;
+        memset(&si, 0, sizeof(si));
+        si.cbSize = sizeof(si);
+        si.fMask = SIF_ALL;
+        GetScrollInfo(hwnd, SB_VERT, &si);
+        RECT rv = { w - cx, 0, w, h - (hasH ? cy : 0) };
+        draw_dark_scrollbar_rect(hdc, &rv, &si, TRUE);
+    }
+
+    if (hasH) {
+        SCROLLINFO si;
+        memset(&si, 0, sizeof(si));
+        si.cbSize = sizeof(si);
+        si.fMask = SIF_ALL;
+        GetScrollInfo(hwnd, SB_HORZ, &si);
+        RECT rh = { 0, h - cy, w - (hasV ? cx : 0), h };
+        draw_dark_scrollbar_rect(hdc, &rh, &si, FALSE);
+    }
+
+    if (hasV && hasH) {
+        RECT rCorner = { w - cx, h - cy, w, h };
+        HBRUSH hCorner = CreateSolidBrush(RGB(30, 30, 30));
+        FillRect(hdc, &rCorner, hCorner);
+        DeleteObject(hCorner);
+    }
+
+    ReleaseDC(hwnd, hdc);
+}
+
+
 static LRESULT CALLBACK bte_status_subclass_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     BteEditorView *self = (BteEditorView *)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
     switch (msg) {
@@ -1010,6 +1155,20 @@ static LRESULT CALLBACK bte_edit_subclass_proc(HWND hwnd, UINT msg, WPARAM wPara
         return res;
     }
 
+    if (msg == WM_NCPAINT) {
+        LRESULT res = self && self->origEditProc
+            ? CallWindowProcA(self->origEditProc, hwnd, msg, wParam, lParam)
+            : DefWindowProcA(hwnd, msg, wParam, lParam);
+        paint_dark_edit_scrollbars(hwnd);
+        return res;
+    }
+    if (msg == WM_VSCROLL || msg == WM_HSCROLL || msg == WM_MOUSEWHEEL) {
+        LRESULT res = self && self->origEditProc
+            ? CallWindowProcA(self->origEditProc, hwnd, msg, wParam, lParam)
+            : DefWindowProcA(hwnd, msg, wParam, lParam);
+        paint_dark_edit_scrollbars(hwnd);
+        return res;
+    }
     if (self && self->origEditProc) {
         return CallWindowProcA(self->origEditProc, hwnd, msg, wParam, lParam);
     }
@@ -1037,6 +1196,7 @@ static HWND recreate_richedit(BteEditorView *self, bool wordWrap) {
     );
 
     if (newEdit) {
+        apply_dark_scrollbar_theme(newEdit);
         SendMessageA(newEdit, EM_SETBKGNDCOLOR, 0, (LPARAM)BTE_DARK_BG);
         CHARFORMATA cf;
         memset(&cf, 0, sizeof(cf));
