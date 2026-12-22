@@ -577,6 +577,11 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
                 self->model->vptr->setDirty(self->model, mod);
                 self->view->vptr->updateTitle(self->view, self->model->vptr->getPath(self->model), mod);
                 self->view->vptr->updateStatus(self->view);
+                BteSettings *st = self->model->vptr->getSettings(self->model);
+                const char *curPath = self->model->vptr->getPath(self->model);
+                if (st && st->syntaxHighlighting && bte_syntax_is_c_like(curPath)) {
+                    SetTimer(hwnd, 1, 120, NULL);
+                }
             }
             break;
         }

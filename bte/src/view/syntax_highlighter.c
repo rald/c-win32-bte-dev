@@ -15,7 +15,7 @@ static const char *g_c_keywords[] = {
     "signed", "sizeof", "static", "struct", "switch", "typedef", "union",
     "unsigned", "void", "volatile", "_Alignas", "_Alignof", "_Atomic",
     "_Bool", "_Complex", "_Generic", "_Imaginary", "_Noreturn",
-    "_Static_assert", "_Thread_local"
+    "_Static_assert", "_Thread_local", "bool", "true", "false"
 };
 
 static bool equals_ascii_ci(const char *a, const char *b) {
@@ -55,24 +55,22 @@ static bool is_keyword(const char *tok, size_t len) {
     return false;
 }
 
-static void populate_font_format(HWND hwndEdit, HFONT hFont, CHARFORMATA *cf) {
+static void populate_font_format(HWND hwndEdit, HFONT hFont, CHARFORMATA *cf, int dpiY) {
     if (!hFont || !cf) return;
     LOGFONTA lf;
     if (GetObjectA(hFont, sizeof(lf), &lf) == sizeof(lf)) {
         cf->dwMask |= CFM_FACE | CFM_SIZE;
         strncpy(cf->szFaceName, lf.lfFaceName, LF_FACESIZE - 1);
         cf->szFaceName[LF_FACESIZE - 1] = '\0';
-        HDC hdc = GetDC(hwndEdit);
-        int dpiY = hdc ? GetDeviceCaps(hdc, LOGPIXELSY) : 96;
-        if (hdc) ReleaseDC(hwndEdit, hdc);
         int pt = (abs(lf.lfHeight) * 72) / (dpiY > 0 ? dpiY : 96);
         if (pt < 6) pt = 9;
         cf->yHeight = pt * 20;
     }
+    (void)hwndEdit;
 }
 
 static void apply_range_format(HWND hwndEdit, long start, long end,
-                               bool autoColor, COLORREF color, HFONT hFont) {
+                               COLORREF color, HFONT hFont, int dpiY) {
     if (end <= start) return;
     CHARRANGE cr = { start, end };
     SendMessage(hwndEdit, EM_EXSETSEL, 0, (LPARAM)&cr);
@@ -81,8 +79,8 @@ static void apply_range_format(HWND hwndEdit, long start, long end,
     memset(&cf, 0, sizeof(cf));
     cf.cbSize = sizeof(cf);
     cf.dwMask = CFM_COLOR;
-    cf.crTextColor = autoColor ? RGB(212, 212, 212) : color;
-    populate_font_format(hwndEdit, hFont, &cf);
+    cf.crTextColor = color;
+    populate_font_format(hwndEdit, hFont, &cf, dpiY);
     SendMessageA(hwndEdit, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
 }
 
@@ -90,11 +88,11 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
     if (!hwndEdit || !IsWindow(hwndEdit)) return;
     if (!bte_syntax_is_c_like(filePath)) return;
 
-    GETTEXTEX gtx;
-    memset(&gtx, 0, sizeof(gtx));
     int len = GetWindowTextLengthA(hwndEdit);
     if (len <= 0 || len > 512 * 1024) return;
 
+    GETTEXTEX gtx;
+    memset(&gtx, 0, sizeof(gtx));
     size_t bufCap = (size_t)len * 2 + 4;
     char *text = (char *)malloc(bufCap);
     if (!text) return;
@@ -116,28 +114,44 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
         free(text);
         return;
     }
+
     long cp = 0;
-    for (int idx = 0; idx < got; idx++) {
-        cpMap[idx] = cp;
-        if (text[idx] == '\r' && idx + 1 < got && text[idx + 1] == '\n') {
+    int idx = 0;
+    while (idx < got) {
+        unsigned char uc = (unsigned char)text[idx];
+        if (uc == '\r' && idx + 1 < got && text[idx + 1] == '\n') {
+            cpMap[idx] = cp;
             cpMap[idx + 1] = cp;
-            idx++;
-            cp++;
+            idx += 2;
+            cp += 1;
+        } else if (IsDBCSLeadByteEx(CP_ACP, uc) && idx + 1 < got) {
+            cpMap[idx] = cp;
+            cpMap[idx + 1] = cp;
+            idx += 2;
+            cp += 1;
         } else {
-            cp++;
+            cpMap[idx] = cp;
+            idx += 1;
+            cp += 1;
         }
     }
     cpMap[got] = cp;
 
     CHARRANGE origSel = { 0, 0 };
     POINT origScroll = { 0, 0 };
+    long origTopLine = (long)SendMessage(hwndEdit, EM_GETFIRSTVISIBLELINE, 0, 0);
     SendMessage(hwndEdit, EM_EXGETSEL, 0, (LPARAM)&origSel);
     SendMessage(hwndEdit, EM_GETSCROLLPOS, 0, (LPARAM)&origScroll);
     BOOL origMod = (SendMessage(hwndEdit, EM_GETMODIFY, 0, 0) != 0);
     LRESULT origMask = SendMessage(hwndEdit, EM_SETEVENTMASK, 0, 0);
 
+    HDC hdc = GetDC(hwndEdit);
+    int dpiY = hdc ? GetDeviceCaps(hdc, LOGPIXELSY) : 96;
+    if (hdc) ReleaseDC(hwndEdit, hdc);
+
     SendMessage(hwndEdit, WM_SETREDRAW, FALSE, 0);
 
+    const COLORREF colDefault = RGB(212, 212, 212);
     const COLORREF colComment = RGB(106, 153, 85);
     const COLORREF colString  = RGB(206, 145, 120);
     const COLORREF colNumber  = RGB(181, 206, 168);
@@ -145,7 +159,7 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
     const COLORREF colPreproc = RGB(197, 134, 192);
 
     SendMessageA(hwndEdit, EM_SETBKGNDCOLOR, 0, (LPARAM)RGB(30, 30, 30));
-    apply_range_format(hwndEdit, 0, cpMap[got], true, 0, hFont);
+    apply_range_format(hwndEdit, 0, cpMap[got], colDefault, hFont, dpiY);
 
     int i = 0;
     bool lineStart = true;
@@ -165,7 +179,7 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
             int start = i;
             i += 2;
             while (i < got && text[i] != '\n' && text[i] != '\r') i++;
-            apply_range_format(hwndEdit, cpMap[start], cpMap[i], false, colComment, hFont);
+            apply_range_format(hwndEdit, cpMap[start], cpMap[i], colComment, hFont, dpiY);
             lineStart = false;
             continue;
         }
@@ -176,7 +190,7 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
             while (i + 1 < got && !(text[i] == '*' && text[i + 1] == '/')) i++;
             if (i + 1 < got) i += 2;
             else i = got;
-            apply_range_format(hwndEdit, cpMap[start], cpMap[i], false, colComment, hFont);
+            apply_range_format(hwndEdit, cpMap[start], cpMap[i], colComment, hFont, dpiY);
             lineStart = false;
             continue;
         }
@@ -185,12 +199,16 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
             int start = i;
             while (i < got && text[i] != '\n' && text[i] != '\r') {
                 if (text[i] == '\\' && i + 1 < got) {
-                    i += 2;
+                    if (text[i + 1] == '\r' && i + 2 < got && text[i + 2] == '\n') {
+                        i += 3;
+                    } else {
+                        i += 2;
+                    }
                     continue;
                 }
                 i++;
             }
-            apply_range_format(hwndEdit, cpMap[start], cpMap[i], false, colPreproc, hFont);
+            apply_range_format(hwndEdit, cpMap[start], cpMap[i], colPreproc, hFont, dpiY);
             lineStart = false;
             continue;
         }
@@ -207,7 +225,7 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
                 i++;
             }
             if (i < got && text[i] == quote) i++;
-            apply_range_format(hwndEdit, cpMap[start], cpMap[i], false, colString, hFont);
+            apply_range_format(hwndEdit, cpMap[start], cpMap[i], colString, hFont, dpiY);
             lineStart = false;
             continue;
         }
@@ -216,15 +234,24 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
             int start = i;
             if (c == '0' && i + 1 < got && (text[i + 1] == 'x' || text[i + 1] == 'X')) {
                 i += 2;
-                while (i < got && isxdigit((unsigned char)text[i])) i++;
+                while (i < got && (isxdigit((unsigned char)text[i]) || text[i] == 'u' || text[i] == 'U' || text[i] == 'l' || text[i] == 'L')) i++;
             } else {
-                while (i < got && (isdigit((unsigned char)text[i]) || text[i] == '.' ||
-                       text[i] == 'f' || text[i] == 'F' || text[i] == 'u' || text[i] == 'U' ||
-                       text[i] == 'l' || text[i] == 'L')) {
-                    i++;
+                while (i < got) {
+                    char ch = text[i];
+                    if ((ch == 'e' || ch == 'E') && i + 1 < got && (text[i + 1] == '+' || text[i + 1] == '-')) {
+                        i += 2;
+                        continue;
+                    }
+                    if (isdigit((unsigned char)ch) || ch == '.' ||
+                        ch == 'e' || ch == 'E' || ch == 'f' || ch == 'F' ||
+                        ch == 'u' || ch == 'U' || ch == 'l' || ch == 'L') {
+                        i++;
+                    } else {
+                        break;
+                    }
                 }
             }
-            apply_range_format(hwndEdit, cpMap[start], cpMap[i], false, colNumber, hFont);
+            apply_range_format(hwndEdit, cpMap[start], cpMap[i], colNumber, hFont, dpiY);
             lineStart = false;
             continue;
         }
@@ -234,7 +261,7 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
             i++;
             while (i < got && is_ident_part(text[i])) i++;
             if (is_keyword(text + start, (size_t)(i - start))) {
-                apply_range_format(hwndEdit, cpMap[start], cpMap[i], false, colKeyword, hFont);
+                apply_range_format(hwndEdit, cpMap[start], cpMap[i], colKeyword, hFont, dpiY);
             }
             lineStart = false;
             continue;
@@ -245,6 +272,11 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
     }
 
     SendMessage(hwndEdit, EM_EXSETSEL, 0, (LPARAM)&origSel);
+    long curTopLine = (long)SendMessage(hwndEdit, EM_GETFIRSTVISIBLELINE, 0, 0);
+    if (origTopLine > 0 && curTopLine != origTopLine) {
+        SendMessage(hwndEdit, EM_LINESCROLL, 0, (LPARAM)(origTopLine - curTopLine));
+    }
+    origScroll.x = 0;
     SendMessage(hwndEdit, EM_SETSCROLLPOS, 0, (LPARAM)&origScroll);
     SendMessage(hwndEdit, EM_SETMODIFY, origMod ? TRUE : FALSE, 0);
     SendMessage(hwndEdit, EM_SETEVENTMASK, 0, origMask);
@@ -262,16 +294,17 @@ void bte_syntax_clear_richedit(HWND hwndEdit, HFONT hFont) {
 
     CHARRANGE origSel = { 0, 0 };
     POINT origScroll = { 0, 0 };
+    long origTopLine = (long)SendMessage(hwndEdit, EM_GETFIRSTVISIBLELINE, 0, 0);
     SendMessage(hwndEdit, EM_EXGETSEL, 0, (LPARAM)&origSel);
     SendMessage(hwndEdit, EM_GETSCROLLPOS, 0, (LPARAM)&origScroll);
     BOOL origMod = (SendMessage(hwndEdit, EM_GETMODIFY, 0, 0) != 0);
     LRESULT origMask = SendMessage(hwndEdit, EM_SETEVENTMASK, 0, 0);
 
-    SendMessage(hwndEdit, WM_SETREDRAW, FALSE, 0);
+    HDC hdc = GetDC(hwndEdit);
+    int dpiY = hdc ? GetDeviceCaps(hdc, LOGPIXELSY) : 96;
+    if (hdc) ReleaseDC(hwndEdit, hdc);
 
-    if (len > 0) {
-        apply_range_format(hwndEdit, 0, len, true, 0, hFont);
-    }
+    SendMessage(hwndEdit, WM_SETREDRAW, FALSE, 0);
 
     SendMessageA(hwndEdit, EM_SETBKGNDCOLOR, 0, (LPARAM)RGB(30, 30, 30));
     CHARFORMATA cf;
@@ -279,14 +312,18 @@ void bte_syntax_clear_richedit(HWND hwndEdit, HFONT hFont) {
     cf.cbSize = sizeof(cf);
     cf.dwMask = CFM_COLOR;
     cf.crTextColor = RGB(212, 212, 212);
-    populate_font_format(hwndEdit, hFont, &cf);
+    populate_font_format(hwndEdit, hFont, &cf, dpiY);
     SendMessageA(hwndEdit, EM_SETCHARFORMAT, SCF_ALL, (LPARAM)&cf);
 
     SendMessage(hwndEdit, EM_EXSETSEL, 0, (LPARAM)&origSel);
+    long curTopLine = (long)SendMessage(hwndEdit, EM_GETFIRSTVISIBLELINE, 0, 0);
+    if (origTopLine > 0 && curTopLine != origTopLine) {
+        SendMessage(hwndEdit, EM_LINESCROLL, 0, (LPARAM)(origTopLine - curTopLine));
+    }
+    origScroll.x = 0;
     SendMessage(hwndEdit, EM_SETSCROLLPOS, 0, (LPARAM)&origScroll);
     SendMessage(hwndEdit, EM_SETMODIFY, origMod ? TRUE : FALSE, 0);
     SendMessage(hwndEdit, EM_SETEVENTMASK, 0, origMask);
     SendMessage(hwndEdit, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(hwndEdit, NULL, TRUE);
 }
-
