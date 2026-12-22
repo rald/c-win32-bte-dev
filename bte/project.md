@@ -1,59 +1,88 @@
 # Project: BTE Text Editor
-## src\main.c
-```c
-#include <windows.h>
-#include "controller/editor_controller.h"
 
-static BteEditorController *g_ctrl = NULL;
+## Makefile
 
-LRESULT CALLBACK Bte_MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    if (msg == WM_NCCREATE) {
-        CREATESTRUCTA *cs = (CREATESTRUCTA *)lParam;
-        SetWindowLongPtrA(hwnd, GWLP_USERDATA, (LONG_PTR)cs->lpCreateParams);
-    }
-    BteEditorController *ctrl = (BteEditorController *)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
-    if (!ctrl) ctrl = g_ctrl;
-    if (ctrl && ctrl->vptr) {
-        return ctrl->vptr->handleMessage(ctrl, hwnd, msg, wParam, lParam);
-    }
-    return DefWindowProcA(hwnd, msg, wParam, lParam);
-}
+```
+# Classic MinGW32 Makefile for BTE Text Editor (GCC 6.3.0, -std=gnu99 -Os -s)
 
-int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow) {
-    (void)hPrevInstance;
-    (void)lpCmdLine;
-    (void)nCmdShow;
+CC      := gcc
+WINDRES := windres
+TARGET  := bte.exe
 
-    g_ctrl = bte_editor_controller_new();
-    if (!g_ctrl) return 1;
+CFLAGS  := -std=gnu99 -Os -Wall -Wextra -Wno-unused-parameter -DWIN32_LEAN_AND_MEAN -D_WIN32_IE=0x0500
+LDFLAGS := -mwindows -s
+LIBS    := -lcomctl32 -lcomdlg32 -luuid -lole32 -lshell32 -luser32 -lgdi32
 
-    if (!g_ctrl->vptr->init(g_ctrl, hInstance)) {
-        bte_destroy(g_ctrl);
-        return 1;
-    }
-    if (lpCmdLine && lpCmdLine[0] != '\0') {
-        g_ctrl->vptr->openFromCmdLine(g_ctrl, lpCmdLine);
-    }
+SRC_DIR := src
+OBJ_DIR := obj
 
-    MSG msg;
-    HWND hwndMain = g_ctrl->vptr->getMainWnd(g_ctrl);
-    HACCEL hAccel = g_ctrl->vptr->getAccel(g_ctrl);
+SRCS := \
+	$(SRC_DIR)/main.c \
+	$(SRC_DIR)/model/document_model.c \
+	$(SRC_DIR)/view/editor_view.c \
+	$(SRC_DIR)/view/syntax_highlighter.c \
+	$(SRC_DIR)/controller/editor_controller.c
 
-    while (GetMessageA(&msg, NULL, 0, 0) > 0) {
-        if (!hAccel || !TranslateAcceleratorA(hwndMain, hAccel, &msg)) {
-            TranslateMessage(&msg);
-            DispatchMessageA(&msg);
-        }
-    }
+OBJS := $(patsubst $(SRC_DIR)/%.c,$(OBJ_DIR)/%.o,$(SRCS))
+RES_OBJ := $(OBJ_DIR)/resources.o
 
-    bte_destroy(g_ctrl);
-    g_ctrl = NULL;
-    return (int)msg.wParam;
-}
+.PHONY: all clean dirs
+
+all: dirs $(TARGET)
+
+dirs:
+	@mkdir -p $(OBJ_DIR)/model $(OBJ_DIR)/view $(OBJ_DIR)/controller
+
+$(OBJ_DIR)/%.o: $(SRC_DIR)/%.c
+	$(CC) $(CFLAGS) -I$(SRC_DIR) -c $< -o $@
+
+$(RES_OBJ): $(SRC_DIR)/resources.rc $(SRC_DIR)/resource.h
+	$(WINDRES) -i $(SRC_DIR)/resources.rc -I$(SRC_DIR) -O coff -o $@
+
+$(TARGET): $(OBJS) $(RES_OBJ)
+	$(CC) $(LDFLAGS) $^ -o $@ $(LIBS)
+
+clean:
+	@rm -rf $(OBJ_DIR) $(TARGET)
 
 
 ```
+
+## md.py
+
+```py
+from pathlib import Path
+import os
+
+title = "BTE Text Editor"
+dir = "."
+wildcards = ["*.c", "*.h", "*.rc", "Makefile", "md.py"]
+
+root = Path(dir)
+matches: list[str] = []
+for pattern in wildcards:
+    for path in root.rglob(pattern):
+        if path.is_file():
+            matches.append(str(path))
+
+fout = open("project.md", "w")
+fout.write(f"# Project: {title}\n")
+for file in matches:
+	fin = open(file, "r")
+	content = fin.read()
+	ext = os.path.splitext(file)[1].lstrip(".")
+	fout.write(f"## {file}\n")
+	fout.write(f"```{ext}\n")
+	fout.write(f"{content}\n")
+	fout.write(f"```\n")
+	fin.close()
+fout.close()
+
+
+```
+
 ## src\controller\editor_controller.c
+
 ```c
 #include "editor_controller.h"
 #include "../view/syntax_highlighter.h"
@@ -682,7 +711,103 @@ BteEditorController *bte_editor_controller_new(void) {
 
 
 ```
+
+## src\controller\editor_controller.h
+
+```h
+#ifndef BTE_EDITOR_CONTROLLER_H
+#define BTE_EDITOR_CONTROLLER_H
+
+#include <windows.h>
+#include <stdbool.h>
+#include "../oop.h"
+#include "../model/document_model.h"
+#include "../view/editor_view.h"
+
+typedef struct BteEditorController BteEditorController;
+
+typedef struct BteEditorControllerVtbl {
+    bool (*init)(BteEditorController *self, HINSTANCE hInstance);
+    void (*openFromCmdLine)(BteEditorController *self, const char *cmdLine);
+    LRESULT (*handleMessage)(BteEditorController *self, HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    HACCEL (*getAccel)(const BteEditorController *self);
+    HWND (*getMainWnd)(const BteEditorController *self);
+} BteEditorControllerVtbl;
+
+struct BteEditorController {
+    BteObject base;
+    const BteEditorControllerVtbl *vptr;
+    HINSTANCE hInstance;
+    HACCEL hAccel;
+    BteDocumentModel *model;
+    BteEditorView *view;
+};
+
+BteEditorController *bte_editor_controller_new(void);
+
+#endif /* BTE_EDITOR_CONTROLLER_H */
+
+
+```
+
+## src\main.c
+
+```c
+#include <windows.h>
+#include "controller/editor_controller.h"
+
+static BteEditorController *g_ctrl = NULL;
+
+LRESULT CALLBACK Bte_MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (msg == WM_NCCREATE) {
+        CREATESTRUCTA *cs = (CREATESTRUCTA *)lParam;
+        SetWindowLongPtrA(hwnd, GWLP_USERDATA, (LONG_PTR)cs->lpCreateParams);
+    }
+    BteEditorController *ctrl = (BteEditorController *)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
+    if (!ctrl) ctrl = g_ctrl;
+    if (ctrl && ctrl->vptr) {
+        return ctrl->vptr->handleMessage(ctrl, hwnd, msg, wParam, lParam);
+    }
+    return DefWindowProcA(hwnd, msg, wParam, lParam);
+}
+
+int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow) {
+    (void)hPrevInstance;
+    (void)lpCmdLine;
+    (void)nCmdShow;
+
+    g_ctrl = bte_editor_controller_new();
+    if (!g_ctrl) return 1;
+
+    if (!g_ctrl->vptr->init(g_ctrl, hInstance)) {
+        bte_destroy(g_ctrl);
+        return 1;
+    }
+    if (lpCmdLine && lpCmdLine[0] != '\0') {
+        g_ctrl->vptr->openFromCmdLine(g_ctrl, lpCmdLine);
+    }
+
+    MSG msg;
+    HWND hwndMain = g_ctrl->vptr->getMainWnd(g_ctrl);
+    HACCEL hAccel = g_ctrl->vptr->getAccel(g_ctrl);
+
+    while (GetMessageA(&msg, NULL, 0, 0) > 0) {
+        if (!hAccel || !TranslateAcceleratorA(hwndMain, hAccel, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageA(&msg);
+        }
+    }
+
+    bte_destroy(g_ctrl);
+    g_ctrl = NULL;
+    return (int)msg.wParam;
+}
+
+
+```
+
 ## src\model\document_model.c
+
 ```c
 #include "document_model.h"
 #include <string.h>
@@ -765,7 +890,279 @@ BteDocumentModel *bte_document_model_new(void) {
 
 
 ```
+
+## src\model\document_model.h
+
+```h
+#ifndef BTE_DOCUMENT_MODEL_H
+#define BTE_DOCUMENT_MODEL_H
+
+#include <windows.h>
+#include <stdbool.h>
+#include "../oop.h"
+
+#define BTE_MAX_PATH    MAX_PATH
+#define BTE_MAX_SEARCH  256
+
+typedef struct BteSettings {
+    bool statusBar;
+    bool wordWrap;
+    bool insertTabsAsSpaces;
+    int  tabSize;
+    bool syntaxHighlighting;
+    bool autoIndent;
+} BteSettings;
+
+typedef struct BteDocumentModel BteDocumentModel;
+
+typedef struct BteDocumentModelVtbl {
+    void (*reset)(BteDocumentModel *self);
+    void (*setPath)(BteDocumentModel *self, const char *path);
+    const char *(*getPath)(const BteDocumentModel *self);
+    void (*setDirty)(BteDocumentModel *self, bool dirty);
+    bool (*isDirty)(const BteDocumentModel *self);
+    BteSettings *(*getSettings)(BteDocumentModel *self);
+    void (*setSearch)(BteDocumentModel *self, const char *findText, const char *replaceText, bool matchCase);
+    void (*setTransformBackslashes)(BteDocumentModel *self, bool transformBackslashes);
+} BteDocumentModelVtbl;
+
+struct BteDocumentModel {
+    BteObject base;
+    const BteDocumentModelVtbl *vptr;
+    char filePath[BTE_MAX_PATH];
+    bool dirty;
+    BteSettings settings;
+    char findText[BTE_MAX_SEARCH];
+    char replaceText[BTE_MAX_SEARCH];
+    bool matchCase;
+    bool transformBackslashes;
+};
+
+BteDocumentModel *bte_document_model_new(void);
+
+#endif /* BTE_DOCUMENT_MODEL_H */
+
+
+```
+
+## src\oop.h
+
+```h
+#ifndef BTE_OOP_H
+#define BTE_OOP_H
+
+#include <stdlib.h>
+
+typedef struct BteObject {
+    void (*destroy)(void *self);
+} BteObject;
+
+static inline void bte_destroy(void *obj) {
+    if (!obj) return;
+    BteObject *hdr = (BteObject *)obj;
+    if (hdr->destroy) {
+        hdr->destroy(obj);
+    }
+    free(obj);
+}
+
+#endif /* BTE_OOP_H */
+
+
+```
+
+## src\resource.h
+
+```h
+#ifndef BTE_RESOURCE_H
+#define BTE_RESOURCE_H
+
+#define IDI_APPICON               1
+#define IDR_MAINMENU              101
+#define IDR_ACCEL                 102
+
+#define IDD_FIND                  201
+#define IDD_REPLACE               202
+#define IDD_GOTO                  203
+
+#define IDC_FIND_TEXT             1001
+#define IDC_FIND_MATCHCASE        1002
+#define IDC_FIND_NEXT             1003
+#define IDC_FIND_PREV             1004
+#define IDC_FIND_TRANSFORM_BS     1005
+
+#define IDC_REPLACE_FIND          1011
+#define IDC_REPLACE_WITH          1012
+#define IDC_REPLACE_MATCHCASE     1013
+#define IDC_REPLACE_NEXT          1014
+#define IDC_REPLACE_PREV          1015
+#define IDC_REPLACE_ONE           1016
+#define IDC_REPLACE_ALL           1017
+#define IDC_REPLACE_TRANSFORM_BS  1018
+
+#define IDC_GOTO_INPUT            1021
+
+#define IDM_FILE_NEW              40001
+#define IDM_FILE_OPEN             40002
+#define IDM_FILE_SAVE             40003
+#define IDM_FILE_SAVEAS           40004
+#define IDM_FILE_EXIT             40005
+
+#define IDM_EDIT_UNDO             40010
+#define IDM_EDIT_REDO             40011
+#define IDM_EDIT_CUT              40012
+#define IDM_EDIT_COPY             40013
+#define IDM_EDIT_PASTE            40014
+#define IDM_EDIT_SELECTALL        40015
+#define IDM_EDIT_FIND             40016
+#define IDM_EDIT_REPLACE          40017
+#define IDM_EDIT_GOTO             40018
+#define IDM_EDIT_FINDNEXT         40019
+#define IDM_EDIT_FINDPREV         40020
+#define IDM_EDIT_REPLACEALL       40021
+#define IDM_EDIT_INDENT           40022
+#define IDM_EDIT_UNINDENT         40023
+#define IDM_EDIT_TABS_TO_SPACES   40024
+#define IDM_EDIT_SPACES_TO_TABS   40025
+
+#define IDM_SETTINGS_STATUSBAR    40030
+#define IDM_SETTINGS_WORDWRAP     40031
+#define IDM_SETTINGS_TABSTOSPACES 40032
+#define IDM_SETTINGS_TABSIZE_2    40033
+#define IDM_SETTINGS_TABSIZE_4    40034
+#define IDM_SETTINGS_TABSIZE_8    40035
+#define IDM_SETTINGS_SYNTAX       40036
+#define IDM_SETTINGS_AUTOINDENT   40037
+
+#endif /* BTE_RESOURCE_H */
+
+
+```
+
+## src\resources.rc
+
+```rc
+#include <windows.h>
+#include "resource.h"
+
+IDI_APPICON ICON "icon.ico"
+
+IDR_MAINMENU MENU
+BEGIN
+    POPUP "&File"
+    BEGIN
+        MENUITEM "&New\tCtrl+N",              IDM_FILE_NEW
+        MENUITEM "&Open...\tCtrl+O",           IDM_FILE_OPEN
+        MENUITEM "&Save\tCtrl+S",              IDM_FILE_SAVE
+        MENUITEM "Save &As...\tCtrl+Shift+S",    IDM_FILE_SAVEAS
+        MENUITEM SEPARATOR
+        MENUITEM "E&xit\tAlt+F4",              IDM_FILE_EXIT
+    END
+    POPUP "&Edit"
+    BEGIN
+        MENUITEM "&Undo\tCtrl+Z",              IDM_EDIT_UNDO
+        MENUITEM "&Redo\tCtrl+Y",              IDM_EDIT_REDO
+        MENUITEM SEPARATOR
+        MENUITEM "Cu&t\tCtrl+X",               IDM_EDIT_CUT
+        MENUITEM "&Copy\tCtrl+C",              IDM_EDIT_COPY
+        MENUITEM "&Paste\tCtrl+V",             IDM_EDIT_PASTE
+        MENUITEM "Select &All\tCtrl+A",        IDM_EDIT_SELECTALL
+        MENUITEM SEPARATOR
+        MENUITEM "&Find...\tCtrl+F",           IDM_EDIT_FIND
+        MENUITEM "&Replace...\tCtrl+H",        IDM_EDIT_REPLACE
+        MENUITEM SEPARATOR
+        MENUITEM "&Go To Line:Column...\tCtrl+G", IDM_EDIT_GOTO
+        MENUITEM SEPARATOR
+        MENUITEM "&Indent Selection\tTab",     IDM_EDIT_INDENT
+        MENUITEM "&Unindent Selection\tShift+Tab", IDM_EDIT_UNINDENT
+        MENUITEM SEPARATOR
+        MENUITEM "&Tabs to Spaces",               IDM_EDIT_TABS_TO_SPACES
+        MENUITEM "&Spaces to Tabs",               IDM_EDIT_SPACES_TO_TABS
+    END
+    POPUP "&Settings"
+    BEGIN
+        MENUITEM "&Status Bar",                 IDM_SETTINGS_STATUSBAR, CHECKED
+        MENUITEM "&Word Wrap",                  IDM_SETTINGS_WORDWRAP, CHECKED
+        MENUITEM "Insert &Tabs as Spaces",      IDM_SETTINGS_TABSTOSPACES
+        POPUP "Tab &Size"
+        BEGIN
+            MENUITEM "&2",                      IDM_SETTINGS_TABSIZE_2
+            MENUITEM "&4",                      IDM_SETTINGS_TABSIZE_4, CHECKED
+            MENUITEM "&8",                      IDM_SETTINGS_TABSIZE_8
+        END
+        MENUITEM SEPARATOR
+        MENUITEM "&Syntax Highlighting",      IDM_SETTINGS_SYNTAX, CHECKED
+    END
+END
+
+IDR_ACCEL ACCELERATORS
+BEGIN
+    "N", IDM_FILE_NEW,          VIRTKEY, CONTROL
+    "O", IDM_FILE_OPEN,         VIRTKEY, CONTROL
+    "S", IDM_FILE_SAVE,         VIRTKEY, CONTROL
+    "Z", IDM_EDIT_UNDO,         VIRTKEY, CONTROL
+    "Y", IDM_EDIT_REDO,         VIRTKEY, CONTROL
+    "X", IDM_EDIT_CUT,          VIRTKEY, CONTROL
+    "C", IDM_EDIT_COPY,         VIRTKEY, CONTROL
+    "V", IDM_EDIT_PASTE,        VIRTKEY, CONTROL
+    "A", IDM_EDIT_SELECTALL,    VIRTKEY, CONTROL
+    "F", IDM_EDIT_FIND,         VIRTKEY, CONTROL
+    "H", IDM_EDIT_REPLACE,      VIRTKEY, CONTROL
+    "G", IDM_EDIT_GOTO,         VIRTKEY, CONTROL
+    "S", IDM_FILE_SAVEAS,       VIRTKEY, CONTROL, SHIFT
+    VK_F3, IDM_EDIT_FINDNEXT,   VIRTKEY
+    VK_F3, IDM_EDIT_FINDPREV,   VIRTKEY, SHIFT
+    VK_TAB, IDM_EDIT_UNINDENT,  VIRTKEY, SHIFT
+END
+
+IDD_FIND DIALOGEX 0, 0, 240, 82
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Find"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "Find what:", -1, 8, 10, 48, 10
+    EDITTEXT        IDC_FIND_TEXT, 60, 8, 114, 14, ES_AUTOHSCROLL
+    AUTOCHECKBOX    "Match case", IDC_FIND_MATCHCASE, 60, 28, 80, 12
+    AUTOCHECKBOX    "Transform backslashes", IDC_FIND_TRANSFORM_BS, 60, 42, 114, 12
+    DEFPUSHBUTTON   "Find Next", IDC_FIND_NEXT, 180, 8, 52, 14
+    PUSHBUTTON      "Find Prev", IDC_FIND_PREV, 180, 26, 52, 14
+    PUSHBUTTON      "Close", IDCANCEL, 180, 44, 52, 14
+END
+
+IDD_REPLACE DIALOGEX 0, 0, 256, 104
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Replace"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "Find what:", -1, 8, 10, 52, 10
+    EDITTEXT        IDC_REPLACE_FIND, 64, 8, 124, 14, ES_AUTOHSCROLL
+    LTEXT           "Replace with:", -1, 8, 28, 52, 10
+    EDITTEXT        IDC_REPLACE_WITH, 64, 26, 124, 14, ES_AUTOHSCROLL
+    AUTOCHECKBOX    "Match case", IDC_REPLACE_MATCHCASE, 64, 46, 80, 12
+    AUTOCHECKBOX    "Transform backslashes", IDC_REPLACE_TRANSFORM_BS, 64, 60, 124, 12
+    DEFPUSHBUTTON   "Find Next", IDC_REPLACE_NEXT, 194, 8, 54, 14
+    PUSHBUTTON      "Find Prev", IDC_REPLACE_PREV, 194, 26, 54, 14
+    PUSHBUTTON      "Replace", IDC_REPLACE_ONE, 194, 44, 54, 14
+    PUSHBUTTON      "Replace All", IDC_REPLACE_ALL, 194, 62, 54, 14
+    PUSHBUTTON      "Close", IDCANCEL, 194, 80, 54, 12
+END
+
+IDD_GOTO DIALOGEX 0, 0, 188, 62
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Go To Line:Column"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "Line[:Col]:", -1, 8, 12, 42, 10
+    EDITTEXT        IDC_GOTO_INPUT, 54, 10, 70, 14, ES_AUTOHSCROLL
+    DEFPUSHBUTTON   "Go To", IDOK, 130, 10, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 130, 28, 50, 14
+END
+
+
+```
+
 ## src\view\editor_view.c
+
 ```c
 #include "editor_view.h"
 #include "syntax_highlighter.h"
@@ -1202,6 +1599,9 @@ static bool view_create(BteEditorView *self, HINSTANCE hInstance, void *controll
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = Bte_MainWndProc;
     wc.hInstance = hInstance;
+    wc.hIcon = LoadIconA(hInstance, MAKEINTRESOURCEA(IDI_APPICON));
+    wc.hIconSm = (HICON)LoadImageA(hInstance, MAKEINTRESOURCEA(IDI_APPICON), IMAGE_ICON,
+                               GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
     wc.hbrBackground = CreateSolidBrush(BTE_DARK_BG);
     wc.lpszClassName = "BteEditorWndClass";
@@ -2235,7 +2635,74 @@ BteEditorView *bte_editor_view_new(void) {
 
 
 ```
+
+## src\view\editor_view.h
+
+```h
+#ifndef BTE_EDITOR_VIEW_H
+#define BTE_EDITOR_VIEW_H
+
+#include <windows.h>
+#include <stdbool.h>
+#include "../oop.h"
+#include "../model/document_model.h"
+
+typedef struct BteEditorView BteEditorView;
+
+typedef struct BteEditorViewVtbl {
+    bool (*create)(BteEditorView *self, HINSTANCE hInstance, void *controller);
+    void (*layout)(BteEditorView *self);
+    void (*updateTitle)(BteEditorView *self, const char *filePath, bool dirty);
+    void (*updateStatus)(BteEditorView *self);
+    void (*applySettings)(BteEditorView *self, const BteSettings *settings);
+    void (*syncMenuChecks)(BteEditorView *self, const BteSettings *settings);
+    void (*syncMenuChecksForFile)(BteEditorView *self, const BteSettings *settings, const char *filePath);
+    bool (*loadFile)(BteEditorView *self, const char *path);
+    bool (*saveFile)(BteEditorView *self, const char *path);
+    void (*setText)(BteEditorView *self, const char *text);
+    bool (*isModified)(const BteEditorView *self);
+    void (*setModified)(BteEditorView *self, bool mod);
+    void (*indentSelection)(BteEditorView *self, const BteSettings *settings);
+    void (*unindentSelection)(BteEditorView *self, const BteSettings *settings);
+    void (*tabsToSpaces)(BteEditorView *self, const BteSettings *settings);
+    void (*spacesToTabs)(BteEditorView *self, const BteSettings *settings);
+    bool (*findNext)(BteEditorView *self, const char *needle, bool matchCase, bool backward);
+    int  (*replaceAll)(BteEditorView *self, const char *findWhat, const char *replaceWith, bool matchCase);
+    void (*goToLineCol)(BteEditorView *self, int line, int col);
+    void (*highlightSyntax)(BteEditorView *self, const char *filePath, const BteSettings *settings);
+    void (*showFindDialog)(BteEditorView *self, BteDocumentModel *model);
+    void (*showReplaceDialog)(BteEditorView *self, BteDocumentModel *model);
+    void (*showGoToDialog)(BteEditorView *self);
+    HWND (*getMainWnd)(const BteEditorView *self);
+    HWND (*getRichEdit)(const BteEditorView *self);
+    bool (*findNextEx)(BteEditorView *self, const char *needle, bool matchCase, bool backward, bool transformBackslashes);
+    int  (*replaceAllEx)(BteEditorView *self, const char *findWhat, const char *replaceWith, bool matchCase, bool transformBackslashes);
+} BteEditorViewVtbl;
+
+struct BteEditorView {
+    BteObject base;
+    const BteEditorViewVtbl *vptr;
+    HINSTANCE hInstance;
+    HWND hwndMain;
+    HWND hwndEdit;
+    HWND hwndStatus;
+    WNDPROC origEditProc;
+    WNDPROC origStatusProc;
+    HMODULE hRichEditDll;
+    HFONT hFont;
+    bool overwriteMode;
+    void *controller;
+};
+
+BteEditorView *bte_editor_view_new(void);
+
+#endif /* BTE_EDITOR_VIEW_H */
+
+
+```
+
 ## src\view\syntax_highlighter.c
+
 ```c
 #include "syntax_highlighter.h"
 #include <richedit.h>
@@ -2568,247 +3035,9 @@ void bte_syntax_clear_richedit(HWND hwndEdit, HFONT hFont) {
 }
 
 ```
-## src\oop.h
-```h
-#ifndef BTE_OOP_H
-#define BTE_OOP_H
 
-#include <stdlib.h>
-
-typedef struct BteObject {
-    void (*destroy)(void *self);
-} BteObject;
-
-static inline void bte_destroy(void *obj) {
-    if (!obj) return;
-    BteObject *hdr = (BteObject *)obj;
-    if (hdr->destroy) {
-        hdr->destroy(obj);
-    }
-    free(obj);
-}
-
-#endif /* BTE_OOP_H */
-
-
-```
-## src\resource.h
-```h
-#ifndef BTE_RESOURCE_H
-#define BTE_RESOURCE_H
-
-#define IDR_MAINMENU              101
-#define IDR_ACCEL                 102
-
-#define IDD_FIND                  201
-#define IDD_REPLACE               202
-#define IDD_GOTO                  203
-
-#define IDC_FIND_TEXT             1001
-#define IDC_FIND_MATCHCASE        1002
-#define IDC_FIND_NEXT             1003
-#define IDC_FIND_PREV             1004
-#define IDC_FIND_TRANSFORM_BS     1005
-
-#define IDC_REPLACE_FIND          1011
-#define IDC_REPLACE_WITH          1012
-#define IDC_REPLACE_MATCHCASE     1013
-#define IDC_REPLACE_NEXT          1014
-#define IDC_REPLACE_PREV          1015
-#define IDC_REPLACE_ONE           1016
-#define IDC_REPLACE_ALL           1017
-#define IDC_REPLACE_TRANSFORM_BS  1018
-
-#define IDC_GOTO_INPUT            1021
-
-#define IDM_FILE_NEW              40001
-#define IDM_FILE_OPEN             40002
-#define IDM_FILE_SAVE             40003
-#define IDM_FILE_SAVEAS           40004
-#define IDM_FILE_EXIT             40005
-
-#define IDM_EDIT_UNDO             40010
-#define IDM_EDIT_REDO             40011
-#define IDM_EDIT_CUT              40012
-#define IDM_EDIT_COPY             40013
-#define IDM_EDIT_PASTE            40014
-#define IDM_EDIT_SELECTALL        40015
-#define IDM_EDIT_FIND             40016
-#define IDM_EDIT_REPLACE          40017
-#define IDM_EDIT_GOTO             40018
-#define IDM_EDIT_FINDNEXT         40019
-#define IDM_EDIT_FINDPREV         40020
-#define IDM_EDIT_REPLACEALL       40021
-#define IDM_EDIT_INDENT           40022
-#define IDM_EDIT_UNINDENT         40023
-#define IDM_EDIT_TABS_TO_SPACES   40024
-#define IDM_EDIT_SPACES_TO_TABS   40025
-
-#define IDM_SETTINGS_STATUSBAR    40030
-#define IDM_SETTINGS_WORDWRAP     40031
-#define IDM_SETTINGS_TABSTOSPACES 40032
-#define IDM_SETTINGS_TABSIZE_2    40033
-#define IDM_SETTINGS_TABSIZE_4    40034
-#define IDM_SETTINGS_TABSIZE_8    40035
-#define IDM_SETTINGS_SYNTAX       40036
-#define IDM_SETTINGS_AUTOINDENT   40037
-
-#endif /* BTE_RESOURCE_H */
-
-
-```
-## src\controller\editor_controller.h
-```h
-#ifndef BTE_EDITOR_CONTROLLER_H
-#define BTE_EDITOR_CONTROLLER_H
-
-#include <windows.h>
-#include <stdbool.h>
-#include "../oop.h"
-#include "../model/document_model.h"
-#include "../view/editor_view.h"
-
-typedef struct BteEditorController BteEditorController;
-
-typedef struct BteEditorControllerVtbl {
-    bool (*init)(BteEditorController *self, HINSTANCE hInstance);
-    void (*openFromCmdLine)(BteEditorController *self, const char *cmdLine);
-    LRESULT (*handleMessage)(BteEditorController *self, HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
-    HACCEL (*getAccel)(const BteEditorController *self);
-    HWND (*getMainWnd)(const BteEditorController *self);
-} BteEditorControllerVtbl;
-
-struct BteEditorController {
-    BteObject base;
-    const BteEditorControllerVtbl *vptr;
-    HINSTANCE hInstance;
-    HACCEL hAccel;
-    BteDocumentModel *model;
-    BteEditorView *view;
-};
-
-BteEditorController *bte_editor_controller_new(void);
-
-#endif /* BTE_EDITOR_CONTROLLER_H */
-
-
-```
-## src\model\document_model.h
-```h
-#ifndef BTE_DOCUMENT_MODEL_H
-#define BTE_DOCUMENT_MODEL_H
-
-#include <windows.h>
-#include <stdbool.h>
-#include "../oop.h"
-
-#define BTE_MAX_PATH    MAX_PATH
-#define BTE_MAX_SEARCH  256
-
-typedef struct BteSettings {
-    bool statusBar;
-    bool wordWrap;
-    bool insertTabsAsSpaces;
-    int  tabSize;
-    bool syntaxHighlighting;
-    bool autoIndent;
-} BteSettings;
-
-typedef struct BteDocumentModel BteDocumentModel;
-
-typedef struct BteDocumentModelVtbl {
-    void (*reset)(BteDocumentModel *self);
-    void (*setPath)(BteDocumentModel *self, const char *path);
-    const char *(*getPath)(const BteDocumentModel *self);
-    void (*setDirty)(BteDocumentModel *self, bool dirty);
-    bool (*isDirty)(const BteDocumentModel *self);
-    BteSettings *(*getSettings)(BteDocumentModel *self);
-    void (*setSearch)(BteDocumentModel *self, const char *findText, const char *replaceText, bool matchCase);
-    void (*setTransformBackslashes)(BteDocumentModel *self, bool transformBackslashes);
-} BteDocumentModelVtbl;
-
-struct BteDocumentModel {
-    BteObject base;
-    const BteDocumentModelVtbl *vptr;
-    char filePath[BTE_MAX_PATH];
-    bool dirty;
-    BteSettings settings;
-    char findText[BTE_MAX_SEARCH];
-    char replaceText[BTE_MAX_SEARCH];
-    bool matchCase;
-    bool transformBackslashes;
-};
-
-BteDocumentModel *bte_document_model_new(void);
-
-#endif /* BTE_DOCUMENT_MODEL_H */
-
-
-```
-## src\view\editor_view.h
-```h
-#ifndef BTE_EDITOR_VIEW_H
-#define BTE_EDITOR_VIEW_H
-
-#include <windows.h>
-#include <stdbool.h>
-#include "../oop.h"
-#include "../model/document_model.h"
-
-typedef struct BteEditorView BteEditorView;
-
-typedef struct BteEditorViewVtbl {
-    bool (*create)(BteEditorView *self, HINSTANCE hInstance, void *controller);
-    void (*layout)(BteEditorView *self);
-    void (*updateTitle)(BteEditorView *self, const char *filePath, bool dirty);
-    void (*updateStatus)(BteEditorView *self);
-    void (*applySettings)(BteEditorView *self, const BteSettings *settings);
-    void (*syncMenuChecks)(BteEditorView *self, const BteSettings *settings);
-    void (*syncMenuChecksForFile)(BteEditorView *self, const BteSettings *settings, const char *filePath);
-    bool (*loadFile)(BteEditorView *self, const char *path);
-    bool (*saveFile)(BteEditorView *self, const char *path);
-    void (*setText)(BteEditorView *self, const char *text);
-    bool (*isModified)(const BteEditorView *self);
-    void (*setModified)(BteEditorView *self, bool mod);
-    void (*indentSelection)(BteEditorView *self, const BteSettings *settings);
-    void (*unindentSelection)(BteEditorView *self, const BteSettings *settings);
-    void (*tabsToSpaces)(BteEditorView *self, const BteSettings *settings);
-    void (*spacesToTabs)(BteEditorView *self, const BteSettings *settings);
-    bool (*findNext)(BteEditorView *self, const char *needle, bool matchCase, bool backward);
-    int  (*replaceAll)(BteEditorView *self, const char *findWhat, const char *replaceWith, bool matchCase);
-    void (*goToLineCol)(BteEditorView *self, int line, int col);
-    void (*highlightSyntax)(BteEditorView *self, const char *filePath, const BteSettings *settings);
-    void (*showFindDialog)(BteEditorView *self, BteDocumentModel *model);
-    void (*showReplaceDialog)(BteEditorView *self, BteDocumentModel *model);
-    void (*showGoToDialog)(BteEditorView *self);
-    HWND (*getMainWnd)(const BteEditorView *self);
-    HWND (*getRichEdit)(const BteEditorView *self);
-    bool (*findNextEx)(BteEditorView *self, const char *needle, bool matchCase, bool backward, bool transformBackslashes);
-    int  (*replaceAllEx)(BteEditorView *self, const char *findWhat, const char *replaceWith, bool matchCase, bool transformBackslashes);
-} BteEditorViewVtbl;
-
-struct BteEditorView {
-    BteObject base;
-    const BteEditorViewVtbl *vptr;
-    HINSTANCE hInstance;
-    HWND hwndMain;
-    HWND hwndEdit;
-    HWND hwndStatus;
-    WNDPROC origEditProc;
-    WNDPROC origStatusProc;
-    HMODULE hRichEditDll;
-    HFONT hFont;
-    bool overwriteMode;
-    void *controller;
-};
-
-BteEditorView *bte_editor_view_new(void);
-
-#endif /* BTE_EDITOR_VIEW_H */
-
-
-```
 ## src\view\syntax_highlighter.h
+
 ```h
 #ifndef BTE_SYNTAX_HIGHLIGHTER_H
 #define BTE_SYNTAX_HIGHLIGHTER_H
@@ -2821,201 +3050,6 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
 void bte_syntax_clear_richedit(HWND hwndEdit, HFONT hFont);
 
 #endif /* BTE_SYNTAX_HIGHLIGHTER_H */
-
-
-```
-## src\resources.rc
-```rc
-#include <windows.h>
-#include "resource.h"
-
-IDR_MAINMENU MENU
-BEGIN
-    POPUP "&File"
-    BEGIN
-        MENUITEM "&New\tCtrl+N",              IDM_FILE_NEW
-        MENUITEM "&Open...\tCtrl+O",           IDM_FILE_OPEN
-        MENUITEM "&Save\tCtrl+S",              IDM_FILE_SAVE
-        MENUITEM "Save &As...\tCtrl+Shift+S",    IDM_FILE_SAVEAS
-        MENUITEM SEPARATOR
-        MENUITEM "E&xit\tAlt+F4",              IDM_FILE_EXIT
-    END
-    POPUP "&Edit"
-    BEGIN
-        MENUITEM "&Undo\tCtrl+Z",              IDM_EDIT_UNDO
-        MENUITEM "&Redo\tCtrl+Y",              IDM_EDIT_REDO
-        MENUITEM SEPARATOR
-        MENUITEM "Cu&t\tCtrl+X",               IDM_EDIT_CUT
-        MENUITEM "&Copy\tCtrl+C",              IDM_EDIT_COPY
-        MENUITEM "&Paste\tCtrl+V",             IDM_EDIT_PASTE
-        MENUITEM "Select &All\tCtrl+A",        IDM_EDIT_SELECTALL
-        MENUITEM SEPARATOR
-        MENUITEM "&Find...\tCtrl+F",           IDM_EDIT_FIND
-        MENUITEM "&Replace...\tCtrl+H",        IDM_EDIT_REPLACE
-        MENUITEM SEPARATOR
-        MENUITEM "&Go To Line:Column...\tCtrl+G", IDM_EDIT_GOTO
-        MENUITEM SEPARATOR
-        MENUITEM "&Indent Selection\tTab",     IDM_EDIT_INDENT
-        MENUITEM "&Unindent Selection\tShift+Tab", IDM_EDIT_UNINDENT
-        MENUITEM SEPARATOR
-        MENUITEM "&Tabs to Spaces",               IDM_EDIT_TABS_TO_SPACES
-        MENUITEM "&Spaces to Tabs",               IDM_EDIT_SPACES_TO_TABS
-    END
-    POPUP "&Settings"
-    BEGIN
-        MENUITEM "&Status Bar",                 IDM_SETTINGS_STATUSBAR, CHECKED
-        MENUITEM "&Word Wrap",                  IDM_SETTINGS_WORDWRAP, CHECKED
-        MENUITEM "Insert &Tabs as Spaces",      IDM_SETTINGS_TABSTOSPACES
-        POPUP "Tab &Size"
-        BEGIN
-            MENUITEM "&2",                      IDM_SETTINGS_TABSIZE_2
-            MENUITEM "&4",                      IDM_SETTINGS_TABSIZE_4, CHECKED
-            MENUITEM "&8",                      IDM_SETTINGS_TABSIZE_8
-        END
-        MENUITEM SEPARATOR
-        MENUITEM "&Syntax Highlighting",      IDM_SETTINGS_SYNTAX, CHECKED
-    END
-END
-
-IDR_ACCEL ACCELERATORS
-BEGIN
-    "N", IDM_FILE_NEW,          VIRTKEY, CONTROL
-    "O", IDM_FILE_OPEN,         VIRTKEY, CONTROL
-    "S", IDM_FILE_SAVE,         VIRTKEY, CONTROL
-    "Z", IDM_EDIT_UNDO,         VIRTKEY, CONTROL
-    "Y", IDM_EDIT_REDO,         VIRTKEY, CONTROL
-    "X", IDM_EDIT_CUT,          VIRTKEY, CONTROL
-    "C", IDM_EDIT_COPY,         VIRTKEY, CONTROL
-    "V", IDM_EDIT_PASTE,        VIRTKEY, CONTROL
-    "A", IDM_EDIT_SELECTALL,    VIRTKEY, CONTROL
-    "F", IDM_EDIT_FIND,         VIRTKEY, CONTROL
-    "H", IDM_EDIT_REPLACE,      VIRTKEY, CONTROL
-    "G", IDM_EDIT_GOTO,         VIRTKEY, CONTROL
-    "S", IDM_FILE_SAVEAS,       VIRTKEY, CONTROL, SHIFT
-    VK_F3, IDM_EDIT_FINDNEXT,   VIRTKEY
-    VK_F3, IDM_EDIT_FINDPREV,   VIRTKEY, SHIFT
-    VK_TAB, IDM_EDIT_UNINDENT,  VIRTKEY, SHIFT
-END
-
-IDD_FIND DIALOGEX 0, 0, 240, 82
-STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Find"
-FONT 8, "MS Shell Dlg"
-BEGIN
-    LTEXT           "Find what:", -1, 8, 10, 48, 10
-    EDITTEXT        IDC_FIND_TEXT, 60, 8, 114, 14, ES_AUTOHSCROLL
-    AUTOCHECKBOX    "Match case", IDC_FIND_MATCHCASE, 60, 28, 80, 12
-    AUTOCHECKBOX    "Transform backslashes", IDC_FIND_TRANSFORM_BS, 60, 42, 114, 12
-    DEFPUSHBUTTON   "Find Next", IDC_FIND_NEXT, 180, 8, 52, 14
-    PUSHBUTTON      "Find Prev", IDC_FIND_PREV, 180, 26, 52, 14
-    PUSHBUTTON      "Close", IDCANCEL, 180, 44, 52, 14
-END
-
-IDD_REPLACE DIALOGEX 0, 0, 256, 104
-STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Replace"
-FONT 8, "MS Shell Dlg"
-BEGIN
-    LTEXT           "Find what:", -1, 8, 10, 52, 10
-    EDITTEXT        IDC_REPLACE_FIND, 64, 8, 124, 14, ES_AUTOHSCROLL
-    LTEXT           "Replace with:", -1, 8, 28, 52, 10
-    EDITTEXT        IDC_REPLACE_WITH, 64, 26, 124, 14, ES_AUTOHSCROLL
-    AUTOCHECKBOX    "Match case", IDC_REPLACE_MATCHCASE, 64, 46, 80, 12
-    AUTOCHECKBOX    "Transform backslashes", IDC_REPLACE_TRANSFORM_BS, 64, 60, 124, 12
-    DEFPUSHBUTTON   "Find Next", IDC_REPLACE_NEXT, 194, 8, 54, 14
-    PUSHBUTTON      "Find Prev", IDC_REPLACE_PREV, 194, 26, 54, 14
-    PUSHBUTTON      "Replace", IDC_REPLACE_ONE, 194, 44, 54, 14
-    PUSHBUTTON      "Replace All", IDC_REPLACE_ALL, 194, 62, 54, 14
-    PUSHBUTTON      "Close", IDCANCEL, 194, 80, 54, 12
-END
-
-IDD_GOTO DIALOGEX 0, 0, 188, 62
-STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Go To Line:Column"
-FONT 8, "MS Shell Dlg"
-BEGIN
-    LTEXT           "Line[:Col]:", -1, 8, 12, 42, 10
-    EDITTEXT        IDC_GOTO_INPUT, 54, 10, 70, 14, ES_AUTOHSCROLL
-    DEFPUSHBUTTON   "Go To", IDOK, 130, 10, 50, 14
-    PUSHBUTTON      "Cancel", IDCANCEL, 130, 28, 50, 14
-END
-
-
-```
-## Makefile
-```
-# Classic MinGW32 Makefile for BTE Text Editor (GCC 6.3.0, -std=gnu99 -Os -s)
-
-CC      := gcc
-WINDRES := windres
-TARGET  := bte.exe
-
-CFLAGS  := -std=gnu99 -Os -Wall -Wextra -Wno-unused-parameter -DWIN32_LEAN_AND_MEAN -D_WIN32_IE=0x0500
-LDFLAGS := -mwindows -s
-LIBS    := -lcomctl32 -lcomdlg32 -luuid -lole32 -lshell32 -luser32 -lgdi32
-
-SRC_DIR := src
-OBJ_DIR := obj
-
-SRCS := \
-	$(SRC_DIR)/main.c \
-	$(SRC_DIR)/model/document_model.c \
-	$(SRC_DIR)/view/editor_view.c \
-	$(SRC_DIR)/view/syntax_highlighter.c \
-	$(SRC_DIR)/controller/editor_controller.c
-
-OBJS := $(patsubst $(SRC_DIR)/%.c,$(OBJ_DIR)/%.o,$(SRCS))
-RES_OBJ := $(OBJ_DIR)/resources.o
-
-.PHONY: all clean dirs
-
-all: dirs $(TARGET)
-
-dirs:
-	@mkdir -p $(OBJ_DIR)/model $(OBJ_DIR)/view $(OBJ_DIR)/controller
-
-$(OBJ_DIR)/%.o: $(SRC_DIR)/%.c
-	$(CC) $(CFLAGS) -I$(SRC_DIR) -c $< -o $@
-
-$(RES_OBJ): $(SRC_DIR)/resources.rc $(SRC_DIR)/resource.h
-	$(WINDRES) -i $(SRC_DIR)/resources.rc -I$(SRC_DIR) -O coff -o $@
-
-$(TARGET): $(OBJS) $(RES_OBJ)
-	$(CC) $(LDFLAGS) $^ -o $@ $(LIBS)
-
-clean:
-	@rm -rf $(OBJ_DIR) $(TARGET)
-
-
-```
-## md.py
-```py
-from pathlib import Path
-import os
-
-title = "BTE Text Editor"
-dir = "."
-wildcards = ["*.c", "*.h", "*.rc", "Makefile", "md.py"]
-
-root = Path(dir)
-matches: list[str] = []
-for pattern in wildcards:
-    for path in root.rglob(pattern):
-        if path.is_file():
-            matches.append(str(path))
-
-fout = open("project.md", "w")
-fout.write(f"# Project: {title}\n")
-for file in matches:
-	fin = open(file, "r")
-	content = fin.read()
-	ext = os.path.splitext(file)[1].lstrip(".")
-	fout.write(f"## {file}\n")
-	fout.write(f"```{ext}\n")
-	fout.write(f"{content}\n")
-	fout.write(f"```\n")
-	fin.close()
-fout.close()
 
 
 ```

@@ -433,6 +433,9 @@ static bool view_create(BteEditorView *self, HINSTANCE hInstance, void *controll
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = Bte_MainWndProc;
     wc.hInstance = hInstance;
+    wc.hIcon = LoadIconA(hInstance, MAKEINTRESOURCEA(IDI_APPICON));
+    wc.hIconSm = (HICON)LoadImageA(hInstance, MAKEINTRESOURCEA(IDI_APPICON), IMAGE_ICON,
+                               GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
     wc.hbrBackground = CreateSolidBrush(BTE_DARK_BG);
     wc.lpszClassName = "BteEditorWndClass";
