@@ -17,4 +17,3 @@ static inline void bte_destroy(void *obj) {
 }
 
 #endif /* BTE_OOP_H */
-

@@ -1,10 +1,12 @@
 #include "editor_view.h"
 #include "syntax_highlighter.h"
+#include "../controller/editor_controller.h"
 #include "../resource.h"
 #include <richedit.h>
 #include <commctrl.h>
 #include <commdlg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 extern LRESULT CALLBACK Bte_MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -103,6 +105,12 @@ static void apply_dark_scrollbar_theme(HWND hwnd) {
     }
 }
 
+static BteDocumentModel *get_ctrl_model(const BteEditorView *self) {
+    if (!self || !self->controller) return NULL;
+    const BteEditorController *ctrl = (const BteEditorController *)self->controller;
+    return ctrl->model;
+}
+
 static LRESULT CALLBACK bte_status_subclass_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     BteEditorView *self = (BteEditorView *)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
     switch (msg) {
@@ -180,7 +188,7 @@ static DWORD CALLBACK edit_stream_in(DWORD_PTR dwCookie, LPBYTE pbBuff, LONG cb,
 static DWORD CALLBACK edit_stream_out(DWORD_PTR dwCookie, LPBYTE pbBuff, LONG cb, LONG *pcb) {
     StreamCtx *ctx = (StreamCtx *)dwCookie;
     DWORD written = 0;
-    if (!WriteFile(ctx->hFile, pbBuff, (DWORD)cb, &written, NULL)) {
+    if (!WriteFile(ctx->hFile, pbBuff, (DWORD)cb, &written, NULL) || written != (DWORD)cb) {
         ctx->ok = FALSE;
         *pcb = 0;
         return 1;
@@ -190,6 +198,7 @@ static DWORD CALLBACK edit_stream_out(DWORD_PTR dwCookie, LPBYTE pbBuff, LONG cb
 }
 
 static void apply_tab_stops(HWND hwndEdit, int tabSize) {
+    if (!hwndEdit || !IsWindow(hwndEdit)) return;
     if (tabSize < 1) tabSize = 4;
     int stops = tabSize * 4;
     SendMessage(hwndEdit, EM_SETTABSTOPS, 1, (LPARAM)&stops);
@@ -226,19 +235,8 @@ static LRESULT CALLBACK bte_edit_subclass_proc(HWND hwnd, UINT msg, WPARAM wPara
                 SendMessage(self->hwndMain, WM_COMMAND, shift ? IDM_EDIT_UNINDENT : IDM_EDIT_INDENT, 0);
                 return 0;
             }
-            BteSettings *st = NULL;
-            if (self->controller) {
-                struct {
-                    BteObject base;
-                    const void *vptr;
-                    HINSTANCE hInstance;
-                    HACCEL hAccel;
-                    BteDocumentModel *model;
-                } *ctrlHdr = (void *)self->controller;
-                if (ctrlHdr->model && ctrlHdr->model->vptr) {
-                    st = ctrlHdr->model->vptr->getSettings(ctrlHdr->model);
-                }
-            }
+            BteDocumentModel *model = get_ctrl_model(self);
+            BteSettings *st = (model && model->vptr) ? model->vptr->getSettings(model) : NULL;
             if (st && st->insertTabsAsSpaces) {
                 int n = (st->tabSize > 0 && st->tabSize <= 16) ? st->tabSize : 4;
                 long line = (long)SendMessage(hwnd, EM_EXLINEFROMCHAR, 0, cr.cpMin);
@@ -257,14 +255,7 @@ static LRESULT CALLBACK bte_edit_subclass_proc(HWND hwnd, UINT msg, WPARAM wPara
             return 0;
         }
     }
-    if (msg == WM_KEYUP && wParam == VK_TAB && self) {
-        BOOL ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
-        BOOL alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
-        if (!ctrl && !alt) {
-            return 0;
-        }
-    }
-    if (msg == WM_CHAR && wParam == '\t' && self) {
+    if ((msg == WM_KEYUP || msg == WM_CHAR) && wParam == '\t' && self) {
         BOOL ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
         BOOL alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
         if (!ctrl && !alt) {
@@ -295,20 +286,12 @@ static LRESULT CALLBACK bte_edit_subclass_proc(HWND hwnd, UINT msg, WPARAM wPara
             SetFocus(hwnd);
         }
     }
-    if (msg == WM_KEYDOWN && wParam == VK_RETURN && self && self->controller) {
+    if (msg == WM_KEYDOWN && wParam == VK_RETURN && self) {
         BOOL ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
         BOOL alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
         if (!ctrl && !alt) {
-            struct {
-                BteObject base;
-                const void *vptr;
-                HINSTANCE hInstance;
-                HACCEL hAccel;
-                BteDocumentModel *model;
-            } *ctrlHdr = (void *)self->controller;
-            BteSettings *st = (ctrlHdr->model && ctrlHdr->model->vptr)
-                ? ctrlHdr->model->vptr->getSettings(ctrlHdr->model)
-                : NULL;
+            BteDocumentModel *model = get_ctrl_model(self);
+            BteSettings *st = (model && model->vptr) ? model->vptr->getSettings(model) : NULL;
             if (st && st->autoIndent) {
                 CHARRANGE cr = { 0, 0 };
                 SendMessage(hwnd, EM_EXGETSEL, 0, (LPARAM)&cr);
@@ -326,6 +309,7 @@ static LRESULT CALLBACK bte_edit_subclass_proc(HWND hwnd, UINT msg, WPARAM wPara
                 int insLen = 2;
                 if (lineLen > 0) {
                     long limit = (cursorCol >= 0 && cursorCol < lineLen) ? cursorCol : lineLen;
+                    if (limit > (long)(sizeof(lineBuf) - 1)) limit = (long)(sizeof(lineBuf) - 1);
                     for (long i = 0; i < limit && insLen + 1 < (int)sizeof(insertBuf); i++) {
                         if (lineBuf[i] == ' ' || lineBuf[i] == '\t') {
                             insertBuf[insLen++] = lineBuf[i];
@@ -348,7 +332,6 @@ static LRESULT CALLBACK bte_edit_subclass_proc(HWND hwnd, UINT msg, WPARAM wPara
         SetTimer(self->hwndMain, 1, 30, NULL);
         return res;
     }
-
 
     if (self && self->origEditProc) {
         return CallWindowProcA(self->origEditProc, hwnd, msg, wParam, lParam);
@@ -515,6 +498,7 @@ static void view_layout(BteEditorView *self) {
 }
 
 static void view_update_title(BteEditorView *self, const char *filePath, bool dirty) {
+    if (!self || !self->hwndMain) return;
     const char *name = "Untitled";
     if (filePath && filePath[0] != '\0') {
         const char *p = strrchr(filePath, '\\');
@@ -529,14 +513,12 @@ static void view_update_title(BteEditorView *self, const char *filePath, bool di
 }
 
 static void view_update_status(BteEditorView *self) {
-    if (!self->hwndStatus || !self->hwndEdit) return;
-    CHARRANGE cr;
-    cr.cpMin = 0;
-    cr.cpMax = 0;
+    if (!self || !self->hwndStatus || !self->hwndEdit) return;
+    CHARRANGE cr = { 0, 0 };
     SendMessage(self->hwndEdit, EM_EXGETSEL, 0, (LPARAM)&cr);
     long line = (long)SendMessage(self->hwndEdit, EM_EXLINEFROMCHAR, 0, cr.cpMax);
     long lineStart = (long)SendMessage(self->hwndEdit, EM_LINEINDEX, line, 0);
-    long col = cr.cpMax - lineStart;
+    long col = (lineStart >= 0 && cr.cpMax >= lineStart) ? (cr.cpMax - lineStart) : 0;
     char buf[128];
     const char *mode = self->overwriteMode ? "OVR" : "INS";
     snprintf(buf, sizeof(buf), "  Ln %ld, Col %ld    %s", line + 1, col + 1, mode);
@@ -545,11 +527,11 @@ static void view_update_status(BteEditorView *self) {
 }
 
 static void view_apply_settings(BteEditorView *self, const BteSettings *settings) {
-    if (!settings) return;
+    if (!self || !settings) return;
     if (self->hwndStatus) {
         ShowWindow(self->hwndStatus, settings->statusBar ? SW_SHOW : SW_HIDE);
     }
-    DWORD curStyle = (DWORD)GetWindowLongA(self->hwndEdit, GWL_STYLE);
+    DWORD curStyle = self->hwndEdit ? (DWORD)GetWindowLongA(self->hwndEdit, GWL_STYLE) : 0;
     bool curWrap = ((curStyle & WS_HSCROLL) == 0);
     bool recreated = false;
     CHARRANGE savedSel = { 0, 0 };
@@ -571,20 +553,11 @@ static void view_apply_settings(BteEditorView *self, const BteSettings *settings
     apply_tab_stops(self->hwndEdit, settings->tabSize);
     view_layout(self);
     self->vptr->syncMenuChecks(self, settings);
-    if (recreated && self->controller) {
-        struct {
-            BteObject base;
-            const void *vptr;
-            HINSTANCE hInstance;
-            HACCEL hAccel;
-            BteDocumentModel *model;
-        } *ctrlHdr = (void *)self->controller;
-        if (ctrlHdr->model && ctrlHdr->model->vptr) {
-            const char *curPath = ctrlHdr->model->vptr->getPath(ctrlHdr->model);
-            BteSettings *mutSettings = ctrlHdr->model->vptr->getSettings(ctrlHdr->model);
-            if (mutSettings && bte_syntax_is_c_like(curPath)) {
-                mutSettings->syntaxHighlighting = true;
-            }
+    if (recreated) {
+        BteDocumentModel *model = get_ctrl_model(self);
+        if (model && model->vptr) {
+            const char *curPath = model->vptr->getPath(model);
+            BteSettings *mutSettings = model->vptr->getSettings(model);
             const BteSettings *effSettings = mutSettings ? mutSettings : settings;
             self->vptr->syncMenuChecksForFile(self, effSettings, curPath);
             self->vptr->highlightSyntax(self, curPath, effSettings);
@@ -604,6 +577,7 @@ static void view_apply_settings(BteEditorView *self, const BteSettings *settings
 }
 
 static void view_sync_menu_checks_for_file(BteEditorView *self, const BteSettings *settings, const char *filePath) {
+    if (!self || !self->hwndMain) return;
     HMENU hMenu = GetMenu(self->hwndMain);
     if (!hMenu || !settings) return;
     CheckMenuItem(hMenu, IDM_SETTINGS_STATUSBAR, MF_BYCOMMAND | (settings->statusBar ? MF_CHECKED : MF_UNCHECKED));
@@ -627,22 +601,15 @@ static void view_sync_menu_checks_for_file(BteEditorView *self, const BteSetting
 
 static void view_sync_menu_checks(BteEditorView *self, const BteSettings *settings) {
     const char *curPath = NULL;
-    if (self && self->controller) {
-        struct {
-            BteObject base;
-            const void *vptr;
-            HINSTANCE hInstance;
-            HACCEL hAccel;
-            BteDocumentModel *model;
-        } *ctrlHdr = (void *)self->controller;
-        if (ctrlHdr->model && ctrlHdr->model->vptr) {
-            curPath = ctrlHdr->model->vptr->getPath(ctrlHdr->model);
-        }
+    BteDocumentModel *model = get_ctrl_model(self);
+    if (model && model->vptr) {
+        curPath = model->vptr->getPath(model);
     }
     view_sync_menu_checks_for_file(self, settings, curPath);
 }
 
 static bool view_load_file(BteEditorView *self, const char *path) {
+    if (!self || !self->hwndEdit || !path) return false;
     HANDLE hFile = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (hFile == INVALID_HANDLE_VALUE) return false;
     StreamCtx ctx = { hFile, TRUE };
@@ -662,6 +629,7 @@ static bool view_load_file(BteEditorView *self, const char *path) {
 }
 
 static bool view_save_file(BteEditorView *self, const char *path) {
+    if (!self || !self->hwndEdit || !path) return false;
     HANDLE hFile = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (hFile == INVALID_HANDLE_VALUE) return false;
     StreamCtx ctx = { hFile, TRUE };
@@ -678,20 +646,24 @@ static bool view_save_file(BteEditorView *self, const char *path) {
 }
 
 static void view_set_text(BteEditorView *self, const char *text) {
+    if (!self || !self->hwndEdit) return;
     SetWindowTextA(self->hwndEdit, text ? text : "");
     SendMessage(self->hwndEdit, EM_EMPTYUNDOBUFFER, 0, 0);
     SendMessage(self->hwndEdit, EM_SETMODIFY, FALSE, 0);
 }
 
 static bool view_is_modified(const BteEditorView *self) {
+    if (!self || !self->hwndEdit) return false;
     return SendMessage(self->hwndEdit, EM_GETMODIFY, 0, 0) != 0;
 }
 
 static void view_set_modified(BteEditorView *self, bool mod) {
+    if (!self || !self->hwndEdit) return;
     SendMessage(self->hwndEdit, EM_SETMODIFY, mod ? TRUE : FALSE, 0);
 }
 
 static void view_indent_selection(BteEditorView *self, const BteSettings *settings) {
+    if (!self || !self->hwndEdit) return;
     CHARRANGE cr;
     SendMessage(self->hwndEdit, EM_EXGETSEL, 0, (LPARAM)&cr);
     long startLine = (long)SendMessage(self->hwndEdit, EM_EXLINEFROMCHAR, 0, cr.cpMin);
@@ -733,6 +705,7 @@ static void view_indent_selection(BteEditorView *self, const BteSettings *settin
 }
 
 static void view_unindent_selection(BteEditorView *self, const BteSettings *settings) {
+    if (!self || !self->hwndEdit) return;
     int tabSize = (settings && settings->tabSize > 0) ? settings->tabSize : 4;
     CHARRANGE cr;
     SendMessage(self->hwndEdit, EM_EXGETSEL, 0, (LPARAM)&cr);
@@ -952,7 +925,6 @@ static void transform_backslashes_buf(const char *src, char *dst, size_t dstCap,
                 i += 2;
                 break;
             case '0':
-                /* NUL not representable in C-string EM_FINDTEXTEX/EM_REPLACESEL; keep literal \0 */
                 if (di + 2 < dstCap) {
                     dst[di++] = '\\';
                     dst[di++] = '0';
@@ -999,7 +971,7 @@ static void transform_backslashes_buf(const char *src, char *dst, size_t dstCap,
 }
 
 static bool view_find_next_ex(BteEditorView *self, const char *needle, bool matchCase, bool backward, bool transformBs) {
-    if (!needle || !needle[0]) return false;
+    if (!self || !self->hwndEdit || !needle || !needle[0]) return false;
     char decoded[BTE_MAX_SEARCH * 2];
     const char *effectiveNeedle = needle;
     if (transformBs) {
@@ -1039,7 +1011,7 @@ static bool view_find_next(BteEditorView *self, const char *needle, bool matchCa
 }
 
 static int view_replace_all_ex(BteEditorView *self, const char *findWhat, const char *replaceWith, bool matchCase, bool transformBs) {
-    if (!findWhat || !findWhat[0]) return 0;
+    if (!self || !self->hwndEdit || !findWhat || !findWhat[0]) return 0;
     char decodedFind[BTE_MAX_SEARCH * 2];
     char decodedRepl[BTE_MAX_SEARCH * 2];
     const char *effectiveFind = findWhat;
@@ -1231,12 +1203,15 @@ static INT_PTR CALLBACK find_dlg_proc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM
             apply_dark_dialog_theme(hDlg);
             ctx = (DialogCtx *)lParam;
             SetWindowLongPtrA(hDlg, GWLP_USERDATA, (LONG_PTR)ctx);
-            SetDlgItemTextA(hDlg, IDC_FIND_TEXT, ctx->model->findText);
-            CheckDlgButton(hDlg, IDC_FIND_MATCHCASE, ctx->model->matchCase ? BST_CHECKED : BST_UNCHECKED);
-            CheckDlgButton(hDlg, IDC_FIND_TRANSFORM_BS, ctx->model->transformBackslashes ? BST_CHECKED : BST_UNCHECKED);
+            if (ctx && ctx->model) {
+                SetDlgItemTextA(hDlg, IDC_FIND_TEXT, ctx->model->findText);
+                CheckDlgButton(hDlg, IDC_FIND_MATCHCASE, ctx->model->matchCase ? BST_CHECKED : BST_UNCHECKED);
+                CheckDlgButton(hDlg, IDC_FIND_TRANSFORM_BS, ctx->model->transformBackslashes ? BST_CHECKED : BST_UNCHECKED);
+            }
             return TRUE;
         }
         case WM_COMMAND: {
+            if (!ctx || !ctx->model || !ctx->model->vptr) break;
             char buf[BTE_MAX_SEARCH];
             GetDlgItemTextA(hDlg, IDC_FIND_TEXT, buf, sizeof(buf));
             bool mc = (IsDlgButtonChecked(hDlg, IDC_FIND_MATCHCASE) == BST_CHECKED);
@@ -1274,13 +1249,16 @@ static INT_PTR CALLBACK replace_dlg_proc(HWND hDlg, UINT msg, WPARAM wParam, LPA
             apply_dark_dialog_theme(hDlg);
             ctx = (DialogCtx *)lParam;
             SetWindowLongPtrA(hDlg, GWLP_USERDATA, (LONG_PTR)ctx);
-            SetDlgItemTextA(hDlg, IDC_REPLACE_FIND, ctx->model->findText);
-            SetDlgItemTextA(hDlg, IDC_REPLACE_WITH, ctx->model->replaceText);
-            CheckDlgButton(hDlg, IDC_REPLACE_MATCHCASE, ctx->model->matchCase ? BST_CHECKED : BST_UNCHECKED);
-            CheckDlgButton(hDlg, IDC_REPLACE_TRANSFORM_BS, ctx->model->transformBackslashes ? BST_CHECKED : BST_UNCHECKED);
+            if (ctx && ctx->model) {
+                SetDlgItemTextA(hDlg, IDC_REPLACE_FIND, ctx->model->findText);
+                SetDlgItemTextA(hDlg, IDC_REPLACE_WITH, ctx->model->replaceText);
+                CheckDlgButton(hDlg, IDC_REPLACE_MATCHCASE, ctx->model->matchCase ? BST_CHECKED : BST_UNCHECKED);
+                CheckDlgButton(hDlg, IDC_REPLACE_TRANSFORM_BS, ctx->model->transformBackslashes ? BST_CHECKED : BST_UNCHECKED);
+            }
             return TRUE;
         }
         case WM_COMMAND: {
+            if (!ctx || !ctx->model || !ctx->model->vptr) break;
             char fbuf[BTE_MAX_SEARCH], rbuf[BTE_MAX_SEARCH];
             GetDlgItemTextA(hDlg, IDC_REPLACE_FIND, fbuf, sizeof(fbuf));
             GetDlgItemTextA(hDlg, IDC_REPLACE_WITH, rbuf, sizeof(rbuf));
@@ -1394,24 +1372,28 @@ static void view_highlight_syntax(BteEditorView *self, const char *filePath, con
 }
 
 static void view_show_find_dialog(BteEditorView *self, BteDocumentModel *model) {
+    if (!self || !model) return;
     DialogCtx ctx = { self, model };
     DialogBoxParamA(self->hInstance, MAKEINTRESOURCEA(IDD_FIND), self->hwndMain, find_dlg_proc, (LPARAM)&ctx);
 }
 
 static void view_show_replace_dialog(BteEditorView *self, BteDocumentModel *model) {
+    if (!self || !model) return;
     DialogCtx ctx = { self, model };
     DialogBoxParamA(self->hInstance, MAKEINTRESOURCEA(IDD_REPLACE), self->hwndMain, replace_dlg_proc, (LPARAM)&ctx);
 }
 
 static void view_show_goto_dialog(BteEditorView *self) {
+    if (!self) return;
     DialogBoxParamA(self->hInstance, MAKEINTRESOURCEA(IDD_GOTO), self->hwndMain, goto_dlg_proc, (LPARAM)self);
 }
 
-static HWND view_get_main_wnd(const BteEditorView *self) { return self->hwndMain; }
-static HWND view_get_richedit(const BteEditorView *self) { return self->hwndEdit; }
+static HWND view_get_main_wnd(const BteEditorView *self) { return self ? self->hwndMain : NULL; }
+static HWND view_get_richedit(const BteEditorView *self) { return self ? self->hwndEdit : NULL; }
 
 static void view_destroy(void *obj) {
     BteEditorView *self = (BteEditorView *)obj;
+    if (!self) return;
     if (self->hFont && self->hFont != (HFONT)GetStockObject(ANSI_FIXED_FONT)) {
         DeleteObject(self->hFont);
     }
@@ -1466,4 +1448,3 @@ BteEditorView *bte_editor_view_new(void) {
     v->vptr = &g_view_vtbl;
     return v;
 }
-

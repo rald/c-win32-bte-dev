@@ -100,7 +100,6 @@ static bool modern_file_dialog(HWND owner, bool isOpen, const char *title,
     bool shouldUninit = SUCCEEDED(hrCo);
 
     HMODULE hShell32 = GetModuleHandleA("shell32.dll");
-    if (!hShell32) hShell32 = LoadLibraryA("shell32.dll");
     PFN_SHCreateItemFromParsingName pfnCreateItem = hShell32
         ? (PFN_SHCreateItemFromParsingName)GetProcAddress(hShell32, "SHCreateItemFromParsingName")
         : NULL;
@@ -223,18 +222,23 @@ static bool modern_file_dialog(HWND owner, bool isOpen, const char *title,
     return true;
 }
 
+static bool cmd_file_save_as(BteEditorController *self);
+static void cmd_file_save(BteEditorController *self);
+
 static bool confirm_discard_changes(BteEditorController *self) {
+    if (!self || !self->model || !self->view) return true;
     bool dirty = self->model->vptr->isDirty(self->model) || self->view->vptr->isModified(self->view);
     if (!dirty) return true;
+    HWND hwndMain = self->view->vptr->getMainWnd(self->view);
     int res = MessageBoxA(
-        self->view->vptr->getMainWnd(self->view),
+        hwndMain,
         "Save changes to the current document?",
         "BTE Text Editor",
         MB_YESNOCANCEL | MB_ICONQUESTION
     );
     if (res == IDCANCEL) return false;
     if (res == IDYES) {
-        SendMessage(self->view->vptr->getMainWnd(self->view), WM_COMMAND, IDM_FILE_SAVE, 0);
+        cmd_file_save(self);
         return !(self->model->vptr->isDirty(self->model) || self->view->vptr->isModified(self->view));
     }
     return true;
@@ -291,16 +295,7 @@ static bool cmd_file_save_as(BteEditorController *self) {
 static void cmd_file_save(BteEditorController *self) {
     const char *path = self->model->vptr->getPath(self->model);
     if (!path || path[0] == '\0') {
-        char newPath[MAX_PATH] = "";
-        HWND owner = self->view->vptr->getMainWnd(self->view);
-        if (!modern_file_dialog(owner, false, "Save", "c", NULL, newPath, sizeof(newPath))) return;
-        if (self->view->vptr->saveFile(self->view, newPath)) {
-            self->model->vptr->setPath(self->model, newPath);
-            self->model->vptr->setDirty(self->model, false);
-            self->view->vptr->updateTitle(self->view, newPath, false);
-            self->view->vptr->syncMenuChecksForFile(self->view, self->model->vptr->getSettings(self->model), newPath);
-            self->view->vptr->highlightSyntax(self->view, newPath, self->model->vptr->getSettings(self->model));
-        }
+        cmd_file_save_as(self);
         return;
     }
     if (self->view->vptr->saveFile(self->view, path)) {
@@ -408,6 +403,7 @@ static void ctrl_open_from_cmdline(BteEditorController *self, const char *cmdLin
 }
 
 static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (!self) return DefWindowProcA(hwnd, msg, wParam, lParam);
     HWND edit = self->view ? self->view->vptr->getRichEdit(self->view) : NULL;
     BteSettings *settings = self->model ? self->model->vptr->getSettings(self->model) : NULL;
 
@@ -449,7 +445,7 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
 
         case WM_NOTIFY: {
             NMHDR *nm = (NMHDR *)lParam;
-            if (nm && nm->code == EN_SELCHANGE) {
+            if (nm && nm->code == EN_SELCHANGE && self->view) {
                 self->view->vptr->updateStatus(self->view);
             }
             break;
@@ -490,85 +486,103 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
                         SetFocus(edit);
                     }
                     return 0;
-                case IDM_EDIT_CUT:       SendMessage(edit, WM_CUT, 0, 0); return 0;
-                case IDM_EDIT_COPY:      SendMessage(edit, WM_COPY, 0, 0); return 0;
-                case IDM_EDIT_PASTE:     SendMessage(edit, WM_PASTE, 0, 0); return 0;
-                case IDM_EDIT_SELECTALL: SendMessage(edit, EM_SETSEL, 0, -1); return 0;
+                case IDM_EDIT_CUT:       if (edit) SendMessage(edit, WM_CUT, 0, 0); return 0;
+                case IDM_EDIT_COPY:      if (edit) SendMessage(edit, WM_COPY, 0, 0); return 0;
+                case IDM_EDIT_PASTE:     if (edit) SendMessage(edit, WM_PASTE, 0, 0); return 0;
+                case IDM_EDIT_SELECTALL: if (edit) SendMessage(edit, EM_SETSEL, 0, -1); return 0;
 
                 case IDM_EDIT_FIND:
-                    self->view->vptr->showFindDialog(self->view, self->model);
+                    if (self->view && self->model) self->view->vptr->showFindDialog(self->view, self->model);
                     return 0;
                 case IDM_EDIT_REPLACE:
-                    self->view->vptr->showReplaceDialog(self->view, self->model);
+                    if (self->view && self->model) self->view->vptr->showReplaceDialog(self->view, self->model);
                     return 0;
                 case IDM_EDIT_GOTO:
-                    self->view->vptr->showGoToDialog(self->view);
+                    if (self->view) self->view->vptr->showGoToDialog(self->view);
                     return 0;
                 case IDM_EDIT_FINDNEXT:
-                    self->view->vptr->findNextEx(self->view, self->model->findText, self->model->matchCase, false, self->model->transformBackslashes);
+                    if (self->view && self->model) self->view->vptr->findNextEx(self->view, self->model->findText, self->model->matchCase, false, self->model->transformBackslashes);
                     return 0;
                 case IDM_EDIT_FINDPREV:
-                    self->view->vptr->findNextEx(self->view, self->model->findText, self->model->matchCase, true, self->model->transformBackslashes);
+                    if (self->view && self->model) self->view->vptr->findNextEx(self->view, self->model->findText, self->model->matchCase, true, self->model->transformBackslashes);
                     return 0;
                 case IDM_EDIT_REPLACEALL: {
-                    int n = self->view->vptr->replaceAllEx(self->view, self->model->findText, self->model->replaceText, self->model->matchCase, self->model->transformBackslashes);
-                    char buf[128];
-                    snprintf(buf, sizeof(buf), "Replaced %d occurrence(s).", n);
-                    MessageBoxA(hwnd, buf, "Replace All", MB_OK | MB_ICONINFORMATION);
+                    if (self->view && self->model) {
+                        int n = self->view->vptr->replaceAllEx(self->view, self->model->findText, self->model->replaceText, self->model->matchCase, self->model->transformBackslashes);
+                        char buf[128];
+                        snprintf(buf, sizeof(buf), "Replaced %d occurrence(s).", n);
+                        MessageBoxA(hwnd, buf, "Replace All", MB_OK | MB_ICONINFORMATION);
+                    }
                     return 0;
                 }
                 case IDM_EDIT_INDENT:
-                    self->view->vptr->indentSelection(self->view, settings);
+                    if (self->view && settings) self->view->vptr->indentSelection(self->view, settings);
                     return 0;
                 case IDM_EDIT_UNINDENT:
-                    self->view->vptr->unindentSelection(self->view, settings);
+                    if (self->view && settings) self->view->vptr->unindentSelection(self->view, settings);
                     return 0;
                 case IDM_EDIT_TABS_TO_SPACES:
-                    self->view->vptr->tabsToSpaces(self->view, settings);
+                    if (self->view && settings) self->view->vptr->tabsToSpaces(self->view, settings);
                     return 0;
                 case IDM_EDIT_SPACES_TO_TABS:
-                    self->view->vptr->spacesToTabs(self->view, settings);
+                    if (self->view && settings) self->view->vptr->spacesToTabs(self->view, settings);
                     return 0;
 
                 case IDM_SETTINGS_STATUSBAR:
-                    settings->statusBar = !settings->statusBar;
-                    self->view->vptr->applySettings(self->view, settings);
+                    if (settings && self->view) {
+                        settings->statusBar = !settings->statusBar;
+                        self->view->vptr->applySettings(self->view, settings);
+                    }
                     return 0;
                 case IDM_SETTINGS_WORDWRAP:
-                    settings->wordWrap = !settings->wordWrap;
-                    self->view->vptr->applySettings(self->view, settings);
+                    if (settings && self->view) {
+                        settings->wordWrap = !settings->wordWrap;
+                        self->view->vptr->applySettings(self->view, settings);
+                    }
                     return 0;
                 case IDM_SETTINGS_TABSTOSPACES:
-                    settings->insertTabsAsSpaces = !settings->insertTabsAsSpaces;
-                    self->view->vptr->syncMenuChecks(self->view, settings);
+                    if (settings && self->view) {
+                        settings->insertTabsAsSpaces = !settings->insertTabsAsSpaces;
+                        self->view->vptr->syncMenuChecks(self->view, settings);
+                    }
                     return 0;
                 case IDM_SETTINGS_AUTOINDENT:
-                    settings->autoIndent = !settings->autoIndent;
-                    self->view->vptr->syncMenuChecks(self->view, settings);
+                    if (settings && self->view) {
+                        settings->autoIndent = !settings->autoIndent;
+                        self->view->vptr->syncMenuChecks(self->view, settings);
+                    }
                     return 0;
                 case IDM_SETTINGS_TABSIZE_2:
-                    settings->tabSize = 2;
-                    self->view->vptr->applySettings(self->view, settings);
+                    if (settings && self->view) {
+                        settings->tabSize = 2;
+                        self->view->vptr->applySettings(self->view, settings);
+                    }
                     return 0;
                 case IDM_SETTINGS_TABSIZE_4:
-                    settings->tabSize = 4;
-                    self->view->vptr->applySettings(self->view, settings);
+                    if (settings && self->view) {
+                        settings->tabSize = 4;
+                        self->view->vptr->applySettings(self->view, settings);
+                    }
                     return 0;
                 case IDM_SETTINGS_TABSIZE_8:
-                    settings->tabSize = 8;
-                    self->view->vptr->applySettings(self->view, settings);
+                    if (settings && self->view) {
+                        settings->tabSize = 8;
+                        self->view->vptr->applySettings(self->view, settings);
+                    }
                     return 0;
                 case IDM_SETTINGS_SYNTAX: {
-                    const char *curPath = self->model->vptr->getPath(self->model);
-                    if (!bte_syntax_is_c_like(curPath)) {
-                        settings->syntaxHighlighting = false;
+                    if (settings && self->view && self->model) {
+                        const char *curPath = self->model->vptr->getPath(self->model);
+                        if (!bte_syntax_is_c_like(curPath)) {
+                            settings->syntaxHighlighting = false;
+                            self->view->vptr->syncMenuChecksForFile(self->view, settings, curPath);
+                            self->view->vptr->highlightSyntax(self->view, curPath, settings);
+                            return 0;
+                        }
+                        settings->syntaxHighlighting = !settings->syntaxHighlighting;
                         self->view->vptr->syncMenuChecksForFile(self->view, settings, curPath);
                         self->view->vptr->highlightSyntax(self->view, curPath, settings);
-                        return 0;
                     }
-                    settings->syntaxHighlighting = !settings->syntaxHighlighting;
-                    self->view->vptr->syncMenuChecksForFile(self->view, settings, curPath);
-                    self->view->vptr->highlightSyntax(self->view, curPath, settings);
                     return 0;
                 }
             }
@@ -598,13 +612,16 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
     return DefWindowProcA(hwnd, msg, wParam, lParam);
 }
 
-static HACCEL ctrl_get_accel(const BteEditorController *self) { return self->hAccel; }
-static HWND ctrl_get_main_wnd(const BteEditorController *self) { return self->view ? self->view->vptr->getMainWnd(self->view) : NULL; }
+static HACCEL ctrl_get_accel(const BteEditorController *self) { return self ? self->hAccel : NULL; }
+static HWND ctrl_get_main_wnd(const BteEditorController *self) { return (self && self->view) ? self->view->vptr->getMainWnd(self->view) : NULL; }
 
 static void ctrl_destroy(void *obj) {
     BteEditorController *self = (BteEditorController *)obj;
+    if (!self) return;
     bte_destroy(self->view);
+    self->view = NULL;
     bte_destroy(self->model);
+    self->model = NULL;
 }
 
 static const BteEditorControllerVtbl g_ctrl_vtbl = {
@@ -622,4 +639,3 @@ BteEditorController *bte_editor_controller_new(void) {
     c->vptr = &g_ctrl_vtbl;
     return c;
 }
-

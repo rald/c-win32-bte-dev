@@ -59,4 +59,3 @@
 #define IDM_SETTINGS_AUTOINDENT   40037
 
 #endif /* BTE_RESOURCE_H */
-

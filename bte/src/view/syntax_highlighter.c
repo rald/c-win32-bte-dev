@@ -56,6 +56,7 @@ static bool is_keyword(const char *tok, size_t len) {
 }
 
 static void populate_font_format(HWND hwndEdit, HFONT hFont, CHARFORMATA *cf, int dpiY) {
+    (void)hwndEdit;
     if (!hFont || !cf) return;
     LOGFONTA lf;
     if (GetObjectA(hFont, sizeof(lf), &lf) == sizeof(lf)) {
@@ -66,7 +67,6 @@ static void populate_font_format(HWND hwndEdit, HFONT hFont, CHARFORMATA *cf, in
         if (pt < 6) pt = 9;
         cf->yHeight = pt * 20;
     }
-    (void)hwndEdit;
 }
 
 static void apply_range_format(HWND hwndEdit, long start, long end,
@@ -107,6 +107,10 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
             free(text);
             return;
         }
+    }
+    if ((size_t)got >= bufCap) {
+        got = (int)(bufCap - 1);
+        text[got] = '\0';
     }
 
     long *cpMap = (long *)malloc(((size_t)got + 1) * sizeof(long));

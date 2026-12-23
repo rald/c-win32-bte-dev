@@ -2,11 +2,13 @@
 #include <string.h>
 
 static void model_reset(BteDocumentModel *self) {
+    if (!self) return;
     self->filePath[0] = '\0';
     self->dirty = false;
 }
 
 static void model_set_path(BteDocumentModel *self, const char *path) {
+    if (!self) return;
     if (path) {
         strncpy(self->filePath, path, BTE_MAX_PATH - 1);
         self->filePath[BTE_MAX_PATH - 1] = '\0';
@@ -16,22 +18,24 @@ static void model_set_path(BteDocumentModel *self, const char *path) {
 }
 
 static const char *model_get_path(const BteDocumentModel *self) {
-    return self->filePath;
+    return self ? self->filePath : "";
 }
 
 static void model_set_dirty(BteDocumentModel *self, bool dirty) {
+    if (!self) return;
     self->dirty = dirty;
 }
 
 static bool model_is_dirty(const BteDocumentModel *self) {
-    return self->dirty;
+    return self ? self->dirty : false;
 }
 
 static BteSettings *model_get_settings(BteDocumentModel *self) {
-    return &self->settings;
+    return self ? &self->settings : NULL;
 }
 
 static void model_set_search(BteDocumentModel *self, const char *findText, const char *replaceText, bool matchCase) {
+    if (!self) return;
     if (findText) {
         strncpy(self->findText, findText, BTE_MAX_SEARCH - 1);
         self->findText[BTE_MAX_SEARCH - 1] = '\0';
@@ -44,6 +48,7 @@ static void model_set_search(BteDocumentModel *self, const char *findText, const
 }
 
 static void model_set_transform_backslashes(BteDocumentModel *self, bool transformBackslashes) {
+    if (!self) return;
     self->transformBackslashes = transformBackslashes;
 }
 
@@ -76,4 +81,3 @@ BteDocumentModel *bte_document_model_new(void) {
     m->transformBackslashes = false;
     return m;
 }
-

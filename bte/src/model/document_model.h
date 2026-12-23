@@ -45,4 +45,3 @@ struct BteDocumentModel {
 BteDocumentModel *bte_document_model_new(void);
 
 #endif /* BTE_DOCUMENT_MODEL_H */
-

@@ -6,11 +6,13 @@ static BteEditorController *g_ctrl = NULL;
 LRESULT CALLBACK Bte_MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     if (msg == WM_NCCREATE) {
         CREATESTRUCTA *cs = (CREATESTRUCTA *)lParam;
-        SetWindowLongPtrA(hwnd, GWLP_USERDATA, (LONG_PTR)cs->lpCreateParams);
+        if (cs) {
+            SetWindowLongPtrA(hwnd, GWLP_USERDATA, (LONG_PTR)cs->lpCreateParams);
+        }
     }
     BteEditorController *ctrl = (BteEditorController *)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
     if (!ctrl) ctrl = g_ctrl;
-    if (ctrl && ctrl->vptr) {
+    if (ctrl && ctrl->vptr && ctrl->vptr->handleMessage) {
         return ctrl->vptr->handleMessage(ctrl, hwnd, msg, wParam, lParam);
     }
     return DefWindowProcA(hwnd, msg, wParam, lParam);
@@ -18,7 +20,6 @@ LRESULT CALLBACK Bte_MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
 
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow) {
     (void)hPrevInstance;
-    (void)lpCmdLine;
     (void)nCmdShow;
 
     g_ctrl = bte_editor_controller_new();
@@ -26,6 +27,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
     if (!g_ctrl->vptr->init(g_ctrl, hInstance)) {
         bte_destroy(g_ctrl);
+        g_ctrl = NULL;
         return 1;
     }
     if (lpCmdLine && lpCmdLine[0] != '\0') {
@@ -36,7 +38,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     HWND hwndMain = g_ctrl->vptr->getMainWnd(g_ctrl);
     HACCEL hAccel = g_ctrl->vptr->getAccel(g_ctrl);
 
-    while (GetMessageA(&msg, NULL, 0, 0) > 0) {
+    BOOL gm;
+    while ((gm = GetMessageA(&msg, NULL, 0, 0)) > 0) {
         if (!hAccel || !TranslateAcceleratorA(hwndMain, hAccel, &msg)) {
             TranslateMessage(&msg);
             DispatchMessageA(&msg);
@@ -45,6 +48,5 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
     bte_destroy(g_ctrl);
     g_ctrl = NULL;
-    return (int)msg.wParam;
+    return (gm == -1) ? 1 : (int)msg.wParam;
 }
-

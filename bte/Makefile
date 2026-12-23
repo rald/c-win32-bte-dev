@@ -39,4 +39,3 @@ $(TARGET): $(OBJS) $(RES_OBJ)
 
 clean:
 	@rm -rf $(OBJ_DIR) $(TARGET)
-

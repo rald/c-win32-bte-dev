@@ -56,4 +56,3 @@ struct BteEditorView {
 BteEditorView *bte_editor_view_new(void);
 
 #endif /* BTE_EDITOR_VIEW_H */
-
