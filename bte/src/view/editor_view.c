@@ -420,7 +420,8 @@ static bool view_create(BteEditorView *self, HINSTANCE hInstance, void *controll
     wc.hIconSm = (HICON)LoadImageA(hInstance, MAKEINTRESOURCEA(IDI_APPICON), IMAGE_ICON,
                                GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
-    wc.hbrBackground = CreateSolidBrush(BTE_DARK_BG);
+    HBRUSH hMainBg = CreateSolidBrush(BTE_DARK_BG);
+    wc.hbrBackground = hMainBg;
     wc.lpszClassName = "BteEditorWndClass";
     wc.lpszMenuName = MAKEINTRESOURCEA(IDR_MAINMENU);
     RegisterClassExA(&wc);
@@ -706,7 +707,7 @@ static void view_indent_selection(BteEditorView *self, const BteSettings *settin
 
 static void view_unindent_selection(BteEditorView *self, const BteSettings *settings) {
     if (!self || !self->hwndEdit) return;
-    int tabSize = (settings && settings->tabSize > 0) ? settings->tabSize : 4;
+    int tabSize = (settings && settings->tabSize > 0 && settings->tabSize <= 16) ? settings->tabSize : 4;
     CHARRANGE cr;
     SendMessage(self->hwndEdit, EM_EXGETSEL, 0, (LPARAM)&cr);
     long startLine = (long)SendMessage(self->hwndEdit, EM_EXLINEFROMCHAR, 0, cr.cpMin);
@@ -784,7 +785,9 @@ static void view_tabs_to_spaces(BteEditorView *self, const BteSettings *settings
     char *src = (char *)malloc((size_t)rawLen + 1);
     if (!src) return;
     tr.lpstrText = src;
+    src[0] = '\0';
     SendMessageA(self->hwndEdit, EM_GETTEXTRANGE, 0, (LPARAM)&tr);
+    src[rawLen] = '\0';
 
     size_t cap = (size_t)rawLen * (size_t)tabSize + 16;
     char *dst = (char *)malloc(cap);
@@ -839,7 +842,9 @@ static void view_spaces_to_tabs(BteEditorView *self, const BteSettings *settings
     TEXTRANGEA tr;
     tr.chrg = range;
     tr.lpstrText = src;
+    src[0] = '\0';
     SendMessageA(self->hwndEdit, EM_GETTEXTRANGE, 0, (LPARAM)&tr);
+    src[rawLen] = '\0';
 
     char *dst = (char *)malloc((size_t)rawLen + 16);
     if (!dst) {
@@ -1280,7 +1285,7 @@ static INT_PTR CALLBACK replace_dlg_proc(HWND hDlg, UINT msg, WPARAM wParam, LPA
                         transform_backslashes_buf(rbuf, decodedRepl, sizeof(decodedRepl), true);
                         effRepl = decodedRepl;
                     }
-                    SendMessageA(ctx->view->hwndEdit, EM_REPLACESEL, TRUE, (LPARAM)effRepl);
+                    if (ctx->view && ctx->view->hwndEdit) SendMessageA(ctx->view->hwndEdit, EM_REPLACESEL, TRUE, (LPARAM)effRepl);
                     view_find_next_ex(ctx->view, fbuf, mc, false, tbs);
                     return TRUE;
                 }
@@ -1399,7 +1404,7 @@ static void view_destroy(void *obj) {
     }
     if (self->hwndMain) {
         HBRUSH hBg = (HBRUSH)GetClassLongPtrA(self->hwndMain, GCLP_HBRBACKGROUND);
-        if (hBg) {
+        if (hBg && hBg != (HBRUSH)GetStockObject(BLACK_BRUSH) && hBg != (HBRUSH)GetStockObject(WHITE_BRUSH)) {
             SetClassLongPtrA(self->hwndMain, GCLP_HBRBACKGROUND, 0);
             DeleteObject(hBg);
         }

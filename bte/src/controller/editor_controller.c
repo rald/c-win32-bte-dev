@@ -309,7 +309,7 @@ static bool ctrl_init(BteEditorController *self, HINSTANCE hInstance) {
     self->hAccel = LoadAcceleratorsA(hInstance, MAKEINTRESOURCEA(IDR_ACCEL));
     self->model = bte_document_model_new();
     self->view = bte_editor_view_new();
-    if (!self->model || !self->view) return false;
+    if (!self->model || !self->model->vptr || !self->view || !self->view->vptr) return false;
     if (!self->view->vptr->create(self->view, hInstance, self)) return false;
     self->view->vptr->applySettings(self->view, self->model->vptr->getSettings(self->model));
     self->view->vptr->updateTitle(self->view, NULL, false);
@@ -606,6 +606,7 @@ static LRESULT ctrl_handle_message(BteEditorController *self, HWND hwnd, UINT ms
             return 0;
 
         case WM_DESTROY:
+            KillTimer(hwnd, 1);
             PostQuitMessage(0);
             return 0;
     }

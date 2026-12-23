@@ -100,6 +100,7 @@ void bte_syntax_highlight_richedit(HWND hwndEdit, const char *filePath, HFONT hF
     gtx.cb = (DWORD)bufCap;
     gtx.flags = GT_DEFAULT;
     gtx.codepage = CP_ACP;
+    text[0] = '\0';
     int got = (int)SendMessageA(hwndEdit, EM_GETTEXTEX, (WPARAM)&gtx, (LPARAM)text);
     if (got <= 0) {
         got = GetWindowTextA(hwndEdit, text, len + 1);

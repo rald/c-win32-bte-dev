@@ -23,7 +23,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     (void)nCmdShow;
 
     g_ctrl = bte_editor_controller_new();
-    if (!g_ctrl) return 1;
+    if (!g_ctrl || !g_ctrl->vptr) { bte_destroy(g_ctrl); return 1; }
 
     if (!g_ctrl->vptr->init(g_ctrl, hInstance)) {
         bte_destroy(g_ctrl);
