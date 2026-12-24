@@ -1,4 +1,5 @@
 # Project: BTE Text Editor
+
 ## src\main.c
 ```c
 #include <windows.h>
@@ -55,6 +56,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 }
 
 ```
+
 ## src\controller\editor_controller.c
 ```c
 #include "editor_controller.h"
@@ -701,6 +703,7 @@ BteEditorController *bte_editor_controller_new(void) {
 }
 
 ```
+
 ## src\model\document_model.c
 ```c
 #include "document_model.h"
@@ -788,6 +791,7 @@ BteDocumentModel *bte_document_model_new(void) {
 }
 
 ```
+
 ## src\view\editor_view.c
 ```c
 #include "editor_view.h"
@@ -997,6 +1001,51 @@ static void apply_tab_stops(HWND hwndEdit, int tabSize) {
     InvalidateRect(hwndEdit, NULL, TRUE);
 }
 
+static void show_edit_context_menu(BteEditorView *self, HWND hwndEdit, LPARAM lParam) {
+    if (!self || !self->hwndMain || !hwndEdit || !IsWindow(hwndEdit)) return;
+
+    POINT pt;
+    if (lParam == (LPARAM)-1) {
+        CHARRANGE cr = { 0, 0 };
+        SendMessage(hwndEdit, EM_EXGETSEL, 0, (LPARAM)&cr);
+        POINTL ptl = { 0, 0 };
+        SendMessage(hwndEdit, EM_POSFROMCHAR, (WPARAM)&ptl, (LPARAM)cr.cpMax);
+        pt.x = ptl.x;
+        pt.y = ptl.y;
+        ClientToScreen(hwndEdit, &pt);
+    } else {
+        pt.x = (short)LOWORD(lParam);
+        pt.y = (short)HIWORD(lParam);
+    }
+
+    HMENU hPopup = CreatePopupMenu();
+    if (!hPopup) return;
+
+    CHARRANGE cr = { 0, 0 };
+    SendMessage(hwndEdit, EM_EXGETSEL, 0, (LPARAM)&cr);
+    bool hasSel = (cr.cpMax > cr.cpMin);
+    bool canUndo = (SendMessage(hwndEdit, EM_CANUNDO, 0, 0) != 0);
+    bool canRedo = (SendMessage(hwndEdit, EM_CANREDO, 0, 0) != 0);
+    bool canPaste = (SendMessage(hwndEdit, EM_CANPASTE, 0, 0) != 0) ||
+                    IsClipboardFormatAvailable(CF_UNICODETEXT) ||
+                    IsClipboardFormatAvailable(CF_TEXT);
+    bool hasText = (GetWindowTextLengthA(hwndEdit) > 0);
+
+    AppendMenuA(hPopup, MF_STRING | (canUndo ? MF_ENABLED : MF_GRAYED), IDM_EDIT_UNDO, "&Undo");
+    AppendMenuA(hPopup, MF_STRING | (canRedo ? MF_ENABLED : MF_GRAYED), IDM_EDIT_REDO, "&Redo");
+    AppendMenuA(hPopup, MF_SEPARATOR, 0, NULL);
+    AppendMenuA(hPopup, MF_STRING | (hasSel ? MF_ENABLED : MF_GRAYED), IDM_EDIT_CUT, "Cu&t");
+    AppendMenuA(hPopup, MF_STRING | (hasSel ? MF_ENABLED : MF_GRAYED), IDM_EDIT_COPY, "&Copy");
+    AppendMenuA(hPopup, MF_STRING | (canPaste ? MF_ENABLED : MF_GRAYED), IDM_EDIT_PASTE, "&Paste");
+    AppendMenuA(hPopup, MF_SEPARATOR, 0, NULL);
+    AppendMenuA(hPopup, MF_STRING | (hasText ? MF_ENABLED : MF_GRAYED), IDM_EDIT_SELECTALL, "Select &All");
+
+    SetForegroundWindow(self->hwndMain);
+    TrackPopupMenu(hPopup, TPM_RIGHTBUTTON, pt.x, pt.y, 0, self->hwndMain, NULL);
+    PostMessageA(self->hwndMain, WM_NULL, 0, 0);
+    DestroyMenu(hPopup);
+}
+
 static LRESULT CALLBACK bte_edit_subclass_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     BteEditorView *self = (BteEditorView *)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
     if (msg == WM_GETDLGCODE) {
@@ -1073,6 +1122,13 @@ static LRESULT CALLBACK bte_edit_subclass_proc(HWND hwnd, UINT msg, WPARAM wPara
         }
     }
 
+    if (msg == WM_CONTEXTMENU && self) {
+        if (GetFocus() != hwnd) {
+            SetFocus(hwnd);
+        }
+        show_edit_context_menu(self, hwnd, lParam);
+        return 0;
+    }
     if ((msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN) && self) {
         if (GetFocus() != hwnd) {
             SetFocus(hwnd);
@@ -2247,6 +2303,7 @@ BteEditorView *bte_editor_view_new(void) {
 }
 
 ```
+
 ## src\view\syntax_highlighter.c
 ```c
 #include "syntax_highlighter.h"
@@ -2585,6 +2642,7 @@ void bte_syntax_clear_richedit(HWND hwndEdit, HFONT hFont) {
 }
 
 ```
+
 ## src\oop.h
 ```h
 #ifndef BTE_OOP_H
@@ -2608,6 +2666,7 @@ static inline void bte_destroy(void *obj) {
 #endif /* BTE_OOP_H */
 
 ```
+
 ## src\resource.h
 ```h
 #ifndef BTE_RESOURCE_H
@@ -2673,6 +2732,7 @@ static inline void bte_destroy(void *obj) {
 #endif /* BTE_RESOURCE_H */
 
 ```
+
 ## src\controller\editor_controller.h
 ```h
 #ifndef BTE_EDITOR_CONTROLLER_H
@@ -2708,6 +2768,7 @@ BteEditorController *bte_editor_controller_new(void);
 #endif /* BTE_EDITOR_CONTROLLER_H */
 
 ```
+
 ## src\model\document_model.h
 ```h
 #ifndef BTE_DOCUMENT_MODEL_H
@@ -2759,6 +2820,7 @@ BteDocumentModel *bte_document_model_new(void);
 #endif /* BTE_DOCUMENT_MODEL_H */
 
 ```
+
 ## src\view\editor_view.h
 ```h
 #ifndef BTE_EDITOR_VIEW_H
@@ -2821,6 +2883,7 @@ BteEditorView *bte_editor_view_new(void);
 #endif /* BTE_EDITOR_VIEW_H */
 
 ```
+
 ## src\view\syntax_highlighter.h
 ```h
 #ifndef BTE_SYNTAX_HIGHLIGHTER_H
@@ -2836,6 +2899,7 @@ void bte_syntax_clear_richedit(HWND hwndEdit, HFONT hFont);
 #endif /* BTE_SYNTAX_HIGHLIGHTER_H */
 
 ```
+
 ## src\resources.rc
 ```rc
 #include <windows.h>
@@ -2955,6 +3019,7 @@ BEGIN
 END
 
 ```
+
 ## Makefile
 ```
 # Classic MinGW32 Makefile for BTE Text Editor (GCC 6.3.0, -std=gnu99 -Os -s)
@@ -3000,6 +3065,7 @@ clean:
 	@rm -rf $(OBJ_DIR) $(TARGET)
 
 ```
+
 ## md.py
 ```py
 from pathlib import Path

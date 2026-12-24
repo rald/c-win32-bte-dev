@@ -205,6 +205,51 @@ static void apply_tab_stops(HWND hwndEdit, int tabSize) {
     InvalidateRect(hwndEdit, NULL, TRUE);
 }
 
+static void show_edit_context_menu(BteEditorView *self, HWND hwndEdit, LPARAM lParam) {
+    if (!self || !self->hwndMain || !hwndEdit || !IsWindow(hwndEdit)) return;
+
+    POINT pt;
+    if (lParam == (LPARAM)-1) {
+        CHARRANGE cr = { 0, 0 };
+        SendMessage(hwndEdit, EM_EXGETSEL, 0, (LPARAM)&cr);
+        POINTL ptl = { 0, 0 };
+        SendMessage(hwndEdit, EM_POSFROMCHAR, (WPARAM)&ptl, (LPARAM)cr.cpMax);
+        pt.x = ptl.x;
+        pt.y = ptl.y;
+        ClientToScreen(hwndEdit, &pt);
+    } else {
+        pt.x = (short)LOWORD(lParam);
+        pt.y = (short)HIWORD(lParam);
+    }
+
+    HMENU hPopup = CreatePopupMenu();
+    if (!hPopup) return;
+
+    CHARRANGE cr = { 0, 0 };
+    SendMessage(hwndEdit, EM_EXGETSEL, 0, (LPARAM)&cr);
+    bool hasSel = (cr.cpMax > cr.cpMin);
+    bool canUndo = (SendMessage(hwndEdit, EM_CANUNDO, 0, 0) != 0);
+    bool canRedo = (SendMessage(hwndEdit, EM_CANREDO, 0, 0) != 0);
+    bool canPaste = (SendMessage(hwndEdit, EM_CANPASTE, 0, 0) != 0) ||
+                    IsClipboardFormatAvailable(CF_UNICODETEXT) ||
+                    IsClipboardFormatAvailable(CF_TEXT);
+    bool hasText = (GetWindowTextLengthA(hwndEdit) > 0);
+
+    AppendMenuA(hPopup, MF_STRING | (canUndo ? MF_ENABLED : MF_GRAYED), IDM_EDIT_UNDO, "&Undo");
+    AppendMenuA(hPopup, MF_STRING | (canRedo ? MF_ENABLED : MF_GRAYED), IDM_EDIT_REDO, "&Redo");
+    AppendMenuA(hPopup, MF_SEPARATOR, 0, NULL);
+    AppendMenuA(hPopup, MF_STRING | (hasSel ? MF_ENABLED : MF_GRAYED), IDM_EDIT_CUT, "Cu&t");
+    AppendMenuA(hPopup, MF_STRING | (hasSel ? MF_ENABLED : MF_GRAYED), IDM_EDIT_COPY, "&Copy");
+    AppendMenuA(hPopup, MF_STRING | (canPaste ? MF_ENABLED : MF_GRAYED), IDM_EDIT_PASTE, "&Paste");
+    AppendMenuA(hPopup, MF_SEPARATOR, 0, NULL);
+    AppendMenuA(hPopup, MF_STRING | (hasText ? MF_ENABLED : MF_GRAYED), IDM_EDIT_SELECTALL, "Select &All");
+
+    SetForegroundWindow(self->hwndMain);
+    TrackPopupMenu(hPopup, TPM_RIGHTBUTTON, pt.x, pt.y, 0, self->hwndMain, NULL);
+    PostMessageA(self->hwndMain, WM_NULL, 0, 0);
+    DestroyMenu(hPopup);
+}
+
 static LRESULT CALLBACK bte_edit_subclass_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     BteEditorView *self = (BteEditorView *)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
     if (msg == WM_GETDLGCODE) {
@@ -281,6 +326,13 @@ static LRESULT CALLBACK bte_edit_subclass_proc(HWND hwnd, UINT msg, WPARAM wPara
         }
     }
 
+    if (msg == WM_CONTEXTMENU && self) {
+        if (GetFocus() != hwnd) {
+            SetFocus(hwnd);
+        }
+        show_edit_context_menu(self, hwnd, lParam);
+        return 0;
+    }
     if ((msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN) && self) {
         if (GetFocus() != hwnd) {
             SetFocus(hwnd);
